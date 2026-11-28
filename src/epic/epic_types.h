@@ -146,6 +146,7 @@ struct EpicDefinition {
     std::vector<EpicStageDefinition> stages;
     std::vector<std::uint32_t> completion_item_ids;
     std::vector<std::string> completion_item_names;
+    bool self_verifies_on_completion_item = false;
     std::string upgrade_next_epic_id;
     std::vector<std::uint32_t> never_loot_after_completion_ids;
     std::vector<std::string> never_loot_after_completion_names;

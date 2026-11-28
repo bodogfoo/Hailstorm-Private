@@ -282,18 +282,22 @@ ReconciliationReport ProgressDetector::scan_and_reconcile(
         return report;
     }
 
-    // Conservative progress inference
+    // Conservative progress inference (with self-verification for variants that allow completion-item proof)
     if (has_completion_item) {
         const bool all_prior_done = def.stages.empty() ||
                                     profile.completed_stages.size() >= def.stages.size() ||
                                     contains_ci(snapshot.quest_flags, def.epic_id + "_complete");
-        if (all_prior_done) {
+        if (all_prior_done || def.self_verifies_on_completion_item) {
             profile.has_completed_epic = true;
+            profile.needs_review = false;
+            profile.review_reason.clear();
             profile.state = upgrade_available ? EpicProgressState::CompletedWithUpgrade
                                               : EpicProgressState::Completed;
             profile.confidence = completion_equipped ? ConfidenceLevel::Confirmed : ConfidenceLevel::High;
             profile.source = completion_equipped ? SignalSource::EquippedScan : SignalSource::InventoryScan;
-            reasons.push_back(std::format("Completion item '{}' present with verified stage history", completion_item_found));
+            reasons.push_back(std::format("Self-verified completion: '{}' found in {}",
+                                          completion_item_found,
+                                          completion_equipped ? "equipped gear" : "inventory/bank"));
         } else {
             // Never permanently assume completion from a single uncertain signal!
             profile.has_completed_epic = false;

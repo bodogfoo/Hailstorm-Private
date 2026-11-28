@@ -111,6 +111,9 @@ EpicDefinition parse_epic_def(const JsonValue& v) {
     }
     read_u32_array(v.find_ci("completion_item_ids"), d.completion_item_ids);
     read_str_array(v.find_ci("completion_item_names"), d.completion_item_names);
+    if (const auto* f = v.find_ci("self_verifies_on_completion_item")) {
+        d.self_verifies_on_completion_item = f->as_bool(false);
+    }
     if (const auto* f = v.find_ci("upgrade_next_epic_id")) d.upgrade_next_epic_id = f->as_string();
     read_u32_array(v.find_ci("never_loot_after_completion_ids"), d.never_loot_after_completion_ids);
     read_str_array(v.find_ci("never_loot_after_completion_names"), d.never_loot_after_completion_names);
@@ -313,18 +316,42 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
         for (char& ch : cls_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 
         // Epic 1.5 (first in catalog for each class so 1.5 is the default)
+        // EZ Server Epic 1.5: Pages 1-10 (Plane of Time) + Epic 1.5 Book (South Ro)
         {
-            EpicStageDefinition st;
-            st.stage_id = "stage_1";
-            st.order = 1;
-            st.name = std::string(c.cls) + " Epic 1.5 Quest";
-            st.required_zones = {"qvic", "txevu"};
-            st.required_items = {make_req(0, c.item15_req, 1, true, true, "qvic")};
-            st.is_completion_stage = true;
-            st.completion_reward_names = {c.comp15_name};
-            definitions_.push_back(make_simple_class_epic(
+            EpicStageDefinition s_pages;
+            s_pages.stage_id = "pages_1_10";
+            s_pages.order = 1;
+            s_pages.name = "Epic 1.5 Pages 1-10 (Plane of Time)";
+            s_pages.required_zones = {"potimeb"};
+            for (int pg = 1; pg <= 10; ++pg) {
+                EpicItemRequirement req = make_req(0, std::format("Page {}", pg), 1, false, false, "potimeb");
+                req.alternative_item_names = {
+                    std::format("Epic 1.5 Page {}", pg),
+                    std::format("Page {} of 10", pg),
+                    std::format("Book of Epic 1.5 Page {}", pg),
+                    std::format("1.5 Epic Page {}", pg),
+                };
+                req.useful_for_others = true;
+                s_pages.required_items.push_back(std::move(req));
+            }
+
+            EpicStageDefinition s_book;
+            s_book.stage_id = "epic_1_5_book";
+            s_book.order = 2;
+            s_book.name = "Epic 1.5 Book & Turn-In (South Ro)";
+            s_book.prerequisites = {"pages_1_10"};
+            s_book.required_zones = {"sro"};
+            EpicItemRequirement book_req = make_req(0, "Epic 1.5 Book", 1, false, true, "sro", "Tarantula");
+            book_req.alternative_item_names = {"Book of Epic 1.5", c.item15_req};
+            s_book.required_items.push_back(std::move(book_req));
+            s_book.is_completion_stage = true;
+            s_book.completion_reward_names = {c.comp15_name};
+
+            EpicDefinition d15 = make_simple_class_epic(
                 cls_low + "_1_5", "EQ1", "Epic 1.5", c.cls, 0, c.comp15_name,
-                {std::move(st)}, cls_low + "_2_0"));
+                {std::move(s_pages), std::move(s_book)}, cls_low + "_2_0");
+            d15.self_verifies_on_completion_item = true;
+            definitions_.push_back(std::move(d15));
         }
 
         // Epic 2.0
@@ -337,9 +364,11 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
             st.required_items = {make_req(0, c.item20_req, 1, true, true, "anguish")};
             st.is_completion_stage = true;
             st.completion_reward_names = {c.comp20_name};
-            definitions_.push_back(make_simple_class_epic(
+            EpicDefinition d20 = make_simple_class_epic(
                 cls_low + "_2_0", "EQ1", "Epic 2.0", c.cls, 0, c.comp20_name,
-                {std::move(st)}));
+                {std::move(st)});
+            d20.self_verifies_on_completion_item = true;
+            definitions_.push_back(std::move(d20));
         }
 
         // Epic 1.0 (skip WAR/CLR which already have detailed 1.0 definitions above)

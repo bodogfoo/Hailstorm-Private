@@ -138,8 +138,32 @@ ReconciliationReport EpicManager::scan_character(const CharacterInventorySnapsho
     std::lock_guard<std::mutex> lock(mu_);
     sync_from_disk_if_newer_unlocked();
 
+    std::string effective_variant(preferred_variant);
+    if (effective_variant.empty()) {
+        // Auto-detect Epic 2.0 if the character already carries a 2.0 quest/completion item
+        if (const auto* d20 = catalog_.find_for_character(snapshot.class_short, "Epic 2.0", snapshot.server)) {
+            for (const auto& it : snapshot.items) {
+                if (ProgressDetector::matches_item_id_or_name(it.item_id, it.item_name,
+                                                              d20->completion_item_ids, d20->completion_item_names)) {
+                    effective_variant = "Epic 2.0";
+                    break;
+                }
+                for (const auto& st : d20->stages) {
+                    for (const auto& req : st.required_items) {
+                        if (ProgressDetector::matches_requirement(it, req)) {
+                            effective_variant = "Epic 2.0";
+                            break;
+                        }
+                    }
+                    if (!effective_variant.empty()) break;
+                }
+                if (!effective_variant.empty()) break;
+            }
+        }
+    }
+
     const std::string epic_id = resolve_epic_id_unlocked(
-        snapshot.server, snapshot.character, snapshot.class_short, preferred_variant);
+        snapshot.server, snapshot.character, snapshot.class_short, effective_variant);
     const EpicDefinition* def = catalog_.find_by_id(epic_id);
     if (!def) {
         report.warnings.push_back("No matching epic definition for class " + snapshot.class_short);

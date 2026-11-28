@@ -139,6 +139,30 @@ TEST_CASE("ProgressDetector: conservative completion, alternative items, reconci
     std::string rb_msg;
     CHECK(EpicProgressStore::rollback_last_manual_change(tank2, 6000, &rb_msg));
     CHECK(tank2.completed_stages.empty());
+
+    // 5. Self-verification for Epic 1.5 when weapon is equipped/in inventory + Page 1-10 tracking
+    const EpicDefinition* clr_15 = cat.find_by_id("clr_1_5");
+    REQUIRE(clr_15 != nullptr);
+    CharacterEpicProfile clr_done;
+    ProgressDetector::scan_and_reconcile(
+        *clr_15,
+        make_snap("ez", "Gatupy", "CLR", "Group1", 7000,
+                  {{0, "Harmony of the Soul", 1, true, false, true, true, false}}),
+        clr_done, &cat);
+    CHECK(clr_done.has_completed_epic);
+    CHECK_FALSE(clr_done.needs_review);
+    CHECK(clr_done.state == EpicProgressState::CompletedWithUpgrade);
+
+    CharacterEpicProfile clr_pages;
+    ProgressDetector::scan_and_reconcile(
+        *clr_15,
+        make_snap("ez", "Newcleric", "CLR", "Group1", 7000,
+                  {{0, "Page 1", 1, false, false, false, false, false},
+                   {0, "Page 2", 1, false, false, false, false, false}}),
+        clr_pages, &cat);
+    CHECK_FALSE(clr_pages.has_completed_epic);
+    CHECK(clr_pages.owned_items.size() == 2);
+    CHECK(clr_pages.missing_items.size() == 9); // Pages 3..10 + Epic 1.5 Book
 }
 
 TEST_CASE("LootDecisionEngine: active stage, completed epic, conflicts, no-drop, dry-run, and estop") {
