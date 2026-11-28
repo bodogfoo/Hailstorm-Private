@@ -1383,6 +1383,23 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         return ack;
     }
 
+    if (verb == "/hail_say_target") {
+        const auto sep = rest.find('|');
+        const std::string_view tgt = sep == std::string_view::npos ? rest : rest.substr(0, sep);
+        const std::string_view phrase = sep == std::string_view::npos ? std::string_view{} : rest.substr(sep + 1);
+        if (!in_game || tgt.empty() || phrase.empty()) {
+            ack.ok = false;
+            ack.message = "target and say phrase are required while in game";
+            return ack;
+        }
+        conn_->send_command("/target " + std::string(tgt));
+        conn_->send_command("/hail");
+        conn_->send_command("/say " + std::string(phrase));
+        ack.ok = true;
+        ack.message = "hailed " + std::string(tgt) + " and said: " + std::string(phrase);
+        return ack;
+    }
+
     if (verb == "/hotbutton_all_clients") {
         if (!in_game || rest.empty()) {
             ack.ok = false;
@@ -1873,6 +1890,39 @@ bool ClientApp::handle_commander_command(std::string_view action, std::string_vi
             bus_.send_command(std::move(pkt));
         }
         out_msg = std::format("All connected clients hailed {}", hail_target);
+        return true;
+    }
+
+    if (act == "hail_say_all") {
+        if (!conn_ || screen_ != Screen::InGame || !player_ready_) {
+            out_msg = "cannot hail and say while not in game";
+            return false;
+        }
+        std::string_view phrase = arg;
+        while (!phrase.empty() && std::isspace(static_cast<unsigned char>(phrase.front()))) phrase.remove_prefix(1);
+        while (!phrase.empty() && std::isspace(static_cast<unsigned char>(phrase.back()))) phrase.remove_suffix(1);
+        if (phrase.empty()) {
+            out_msg = "enter a phrase to say first";
+            return false;
+        }
+        std::string hail_target;
+        const auto target_id = conn_->world().target_id;
+        const auto it = conn_->world().spawns.find(target_id);
+        if (it != conn_->world().spawns.end()) hail_target = it->second.name;
+        if (hail_target.empty()) {
+            out_msg = "target an NPC first";
+            return false;
+        }
+        conn_->send_command("/target " + hail_target);
+        conn_->send_command("/hail");
+        conn_->send_command("/say " + std::string(phrase));
+        if (bus_.connected()) {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::AllExceptSelf;
+            pkt.command = std::format("/hail_say_target {}|{}", hail_target, phrase);
+            bus_.send_command(std::move(pkt));
+        }
+        out_msg = std::format("All connected clients hailed {} and said '{}'", hail_target, phrase);
         return true;
     }
 

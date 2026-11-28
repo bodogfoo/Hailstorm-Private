@@ -65,6 +65,7 @@ local driverInitialized = false
 local selectedScope = "all"
 local porterMode = "auto"
 local porterNpcName = "Porter"
+local hailSayText = ""
 local lastMsg = ""
 local lastOk = true
 local lastPorterDest = ""
@@ -420,6 +421,18 @@ local function drawPorterTab()
   if ui.SmallButton("Stop Follow (All)") then runCommander("stop_follow", "all", "") end
   ui.SameLine()
   if ui.SmallButton("Hail Target (All)") then runCommander("hail_all", "", "") end
+  ui.SameLine()
+  ui.SetNextItemWidth(140 * s)
+  local sayTxt, sayEnter = ui.InputTextWithHint("##sfHailSay", "Say phrase...", hailSayText, 128,
+    ui.InputTextFlags.EnterReturnsTrue)
+  hailSayText = sayTxt
+  ui.SameLine()
+  if ui.SmallButton("Hail & Say (All)") or sayEnter then
+    runCommander("hail_say_all", "", trim(hailSayText))
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Target current NPC, /hail, and /say the entered phrase on all connected clients")
+  end
   ui.SameLine()
   if ui.SmallButton("Corpse Hotbuttons (All)") then runCommander("corpse_hotbuttons_all", "", "") end
   ui.SameLine()
