@@ -211,6 +211,11 @@ ReconciliationReport EpicManager::scan_character(const CharacterInventorySnapsho
     report = ProgressDetector::scan_and_reconcile(*def, snapshot, working, &catalog_);
     store_.upsert_profile(std::move(working));
 
+    // If auto-detected into Epic 2.0, remove any stale Epic 1.5 row for the same character
+    if (iequals(def->variant_name, "Epic 2.0")) {
+        store_.remove_profile({snapshot.server, snapshot.character, snapshot.class_short, "Epic 1.5"});
+    }
+
     save_unlocked();
     return report;
 }

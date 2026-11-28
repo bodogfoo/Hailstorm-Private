@@ -163,6 +163,21 @@ TEST_CASE("ProgressDetector: conservative completion, alternative items, reconci
     CHECK_FALSE(clr_pages.has_completed_epic);
     CHECK(clr_pages.owned_items.size() == 2);
     CHECK(clr_pages.missing_items.size() == 9); // Pages 3..10 + Epic 1.5 Book
+
+    // 6. Character with Epic 1.5 weapon + Epic 2.0 Book auto-switches to Epic 2.0 and is marked started
+    const fs::path dir20 = make_temp_dir("auto20");
+    EpicManager mgr20(dir20);
+    REQUIRE(mgr20.initialize());
+    mgr20.scan_character(
+        make_snap("ez", "Stabbinyah", "ROG", "Group1", 8000,
+                  {{0, "Fatestealer", 1, true, false, true, true, false},
+                   {0, "Epic 2.0 Book", 1, false, false, false, true, false}}));
+    auto profs20 = mgr20.profiles_snapshot();
+    REQUIRE(profs20.size() == 1);
+    CHECK(profs20.front().epic_variant == "Epic 2.0");
+    CHECK(profs20.front().state == EpicProgressState::AwaitingItem);
+    std::error_code ec20;
+    fs::remove_all(dir20, ec20);
 }
 
 TEST_CASE("LootDecisionEngine: active stage, completed epic, conflicts, no-drop, dry-run, and estop") {

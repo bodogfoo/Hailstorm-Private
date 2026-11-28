@@ -296,17 +296,35 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
 
         // Epic 2.0
         {
-            EpicStageDefinition st;
-            st.stage_id = "stage_1";
-            st.order = 1;
-            st.name = std::string(c.cls) + " Epic 2.0 Quest";
-            st.required_zones = {"anguish"};
-            st.required_items = {make_req(0, c.item20_req, 1, true, true, "anguish")};
-            st.is_completion_stage = true;
-            st.completion_reward_names = {c.comp20_name};
+            EpicStageDefinition s_book20;
+            s_book20.stage_id = "epic_2_0_book";
+            s_book20.order = 1;
+            s_book20.name = std::string(c.cls) + " Epic 2.0 Book";
+            s_book20.required_zones = {"anguish", "qvic"};
+            EpicItemRequirement book20 = make_req(0, "Epic 2.0 Book", 1, false, true, "qvic");
+            book20.alternative_item_names = {
+                "Book of Epic 2.0",
+                "2.0 Epic Book",
+                "Weapon Book 2.0",
+                "Epic Book 2.0",
+            };
+            s_book20.required_items.push_back(std::move(book20));
+
+            EpicStageDefinition s_comp20;
+            s_comp20.stage_id = "epic_2_0_components";
+            s_comp20.order = 2;
+            s_comp20.name = std::string(c.cls) + " Epic 2.0 Quest";
+            s_comp20.prerequisites = {"epic_2_0_book"};
+            s_comp20.required_zones = {"anguish"};
+            EpicItemRequirement orb20 = make_req(0, c.item20_req, 1, true, true, "anguish");
+            orb20.alternative_item_names = {"Globe of Discordant Energy", "Anguish Globe"};
+            s_comp20.required_items.push_back(std::move(orb20));
+            s_comp20.is_completion_stage = true;
+            s_comp20.completion_reward_names = {c.comp20_name};
+
             EpicDefinition d20 = make_simple_class_epic(
                 cls_low + "_2_0", "EQ1", "Epic 2.0", c.cls, 0, c.comp20_name,
-                {std::move(st)});
+                {std::move(s_book20), std::move(s_comp20)});
             d20.self_verifies_on_completion_item = true;
             definitions_.push_back(std::move(d20));
         }
