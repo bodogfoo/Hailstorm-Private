@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <format>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 #include "core/ascii_case.h"
 #include "core/log.h"
 
@@ -10,6 +16,28 @@ namespace hailstone::epic {
 namespace {
 
 constexpr std::size_t kMaxDiagnosticEntries = 200;
+
+struct ScopedDbFileLock {
+#ifndef _WIN32
+    int fd = -1;
+    explicit ScopedDbFileLock(const std::filesystem::path& db_path) {
+        if (db_path.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(db_path.parent_path(), ec);
+        const auto lock_path = db_path.string() + ".lock";
+        fd = ::open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
+        if (fd >= 0) ::flock(fd, LOCK_EX);
+    }
+    ~ScopedDbFileLock() {
+        if (fd >= 0) {
+            ::flock(fd, LOCK_UN);
+            ::close(fd);
+        }
+    }
+#else
+    explicit ScopedDbFileLock(const std::filesystem::path&) {}
+#endif
+};
 
 } // namespace
 
@@ -120,6 +148,12 @@ std::string EpicManager::resolve_epic_id_unlocked(std::string_view server,
     }
     for (const auto& p : store_.profiles()) {
         if (iequals(p.server, server) && iequals(p.character, character) && !p.epic_id.empty()) {
+            // Upgrade legacy unlocked 1.0 default profiles to Epic 1.5
+            if (!p.manual_override_locked && iequals(p.epic_variant, "Epic 1.0")) {
+                if (const auto* d15 = catalog_.find_for_character(class_short, "Epic 1.5", server)) {
+                    return d15->epic_id;
+                }
+            }
             return p.epic_id;
         }
     }
@@ -136,6 +170,7 @@ ReconciliationReport EpicManager::scan_character(const CharacterInventorySnapsho
                                                  std::string_view preferred_variant) {
     ReconciliationReport report;
     std::lock_guard<std::mutex> lock(mu_);
+    ScopedDbFileLock file_lock(progress_db_path());
     sync_from_disk_if_newer_unlocked();
 
     std::string effective_variant(preferred_variant);

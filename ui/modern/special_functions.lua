@@ -25,6 +25,8 @@ local epicReserveItem = ""
 local epicReserveChar = ""
 local epicImportJsonBuf = ""
 local epicShowImportModal = false
+local epicShowHelpPopup = false
+local epicHelpTargetProfile = nil
 local epicMsg = ""
 local epicOk = true
 
@@ -519,6 +521,72 @@ local CONFLICT_RULES = {
   "ManualApproval",
 }
 
+local STATE_EXPLANATIONS = {
+  ["Completed with upgrade available"] = "This character already owns their Epic 1.5 weapon (found in equipped gear, bags, or bank), and Epic 2.0 is available as the next upgrade. Epic 1.5 pages/book will NOT be looted for this character. Click 'Start Epic 2.0' if you want to begin tracking Epic 2.0 for them.",
+  ["Completed"] = "This character has completed this epic variant. Future drops for this epic are skipped unless shared/useful for another character.",
+  ["Awaiting item"] = "This character is actively working on this epic and is missing one or more required items (such as Epic 1.5 Pages 1-10 or Epic 1.5 Book). Missing items WILL be looted for this character.",
+  ["Awaiting turn-in"] = "All required items for the current stage are in inventory/bags. Ready to turn in to the quest NPC.",
+  ["Ready for completion"] = "All quest stages and required items are complete; ready for final epic turn-in.",
+  ["Not started"] = "No epic completion weapon or quest items were detected in inventory yet. Missing items for stage 1 will be looted for this character.",
+  ["In progress"] = "Quest is in progress based on known flags or completed earlier stages.",
+  ["Unknown"] = "Progress could not be determined with certainty. Check inventory or use manual controls.",
+  ["Blocked"] = "Progression is blocked (e.g. missing prerequisite or manual hold).",
+  ["Manual override"] = "State was manually set and locked by the user.",
+}
+
+local function explainState(stateName)
+  return STATE_EXPLANATIONS[stateName or ""] or "Status of epic progression for this character."
+end
+
+local function drawEpicHelpPopup(s)
+  if not epicShowHelpPopup then return end
+  ui.OpenPopup("Epic Status & Help##epHelpModal")
+  if ui.BeginPopupModal("Epic Status & Help##epHelpModal", true, ui.WindowFlags.AlwaysAutoResize) then
+    colored(C.heading or C.accent, "Epic Quest & Loot Status Guide")
+    ui.Separator()
+    if epicHelpTargetProfile then
+      local p = epicHelpTargetProfile
+      colored(C.text, string.format("Character: %s (%s)  |  Variant: %s",
+        p.character or "?", p.classShort or "?", p.epicVariant or "?"))
+      colored(colorByName(STATE_COLORS[p.state or ""] or "text"), "Current Status: " .. (p.state or "Unknown"))
+      ui.PushTextWrapPos(520 * s)
+      ui.TextWrapped(explainState(p.state))
+      if p.progressReasons and #p.progressReasons > 0 then
+        ui.Spacing()
+        colored(C.muted, "Detection Reason:")
+        for _, r in ipairs(p.progressReasons) do
+          ui.BulletText(r)
+        end
+      end
+      ui.PopTextWrapPos()
+      ui.Separator()
+    end
+    colored(C.muted, "All Status Meanings:")
+    ui.PushTextWrapPos(520 * s)
+    for _, name in ipairs({
+      "Completed with upgrade available",
+      "Awaiting item",
+      "Awaiting turn-in",
+      "Ready for completion",
+      "Not started",
+      "Completed",
+      "Manual override",
+    }) do
+      colored(colorByName(STATE_COLORS[name] or "text"), name .. ":")
+      ui.TextWrapped("  " .. (STATE_EXPLANATIONS[name] or ""))
+    end
+    ui.PopTextWrapPos()
+    ui.Spacing()
+    if ui.Button("Close##epHelpClose") then
+      epicShowHelpPopup = false
+      ui.CloseCurrentPopup()
+    end
+    ui.EndPopup()
+  else
+    epicShowHelpPopup = false
+  end
+end
+
 local function runEpicDo(action, a1, a2, a3)
   if not API.epic or not API.epic.Do then
     epicOk = false
@@ -589,6 +657,13 @@ local function drawEpicTab()
   if ui.SmallButton("Import JSON##epImportToggle") then
     epicShowImportModal = not epicShowImportModal
   end
+  ui.SameLine()
+  if ui.SmallButton("? Status Help##epHelpBtn") then
+    epicHelpTargetProfile = nil
+    epicShowHelpPopup = true
+  end
+
+  drawEpicHelpPopup(s)
 
   if epicMsg ~= "" then
     colored(epicOk and C.good or C.danger, epicMsg)
@@ -707,6 +782,9 @@ local function drawEpicTab()
           local stText = p.needsReview and ("REVIEW: " .. (p.state or "Unknown")) or (p.state or "Unknown")
           local stColor = p.needsReview and "danger" or (STATE_COLORS[p.state or ""] or "text")
           colored(colorByName(stColor), stText)
+          if ui.IsItemHovered() then
+            ui.SetTooltip(explainState(p.state))
+          end
         end
         ui.EndTable()
       end
@@ -719,6 +797,11 @@ local function drawEpicTab()
         ui.SameLine()
         colored(C.muted, string.format("Source: %s | Confidence: %s | Stages: %d/%d",
           p.source or "Unknown", p.confidence or "None", p.completedStageCount or 0, p.totalStages or 0))
+        ui.SameLine()
+        if ui.SmallButton("? Explain##epExplainChar") then
+          epicHelpTargetProfile = p
+          epicShowHelpPopup = true
+        end
 
         if p.needsReview then
           colored(C.danger, "Review Needed: " .. (p.reviewReason or "Inconsistency detected"))
