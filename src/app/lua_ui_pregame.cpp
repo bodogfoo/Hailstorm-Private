@@ -828,6 +828,9 @@ int LoginDo(lua_State* L) {
     } else if (what == "launchGroup") {
         ok = !v.transient && v.group_selected >= 0 && !v.group_slots.empty();
         if (ok) action = A::LaunchGroup;
+    } else if (what == "launchGroups1To4") {
+        ok = !v.transient && !v.group_profiles.empty();
+        if (ok) action = A::LaunchGroups1To4;
     } else if (what == "launchGroupSlot") {
         if (!lua_isnoneornil(L, 2)) {
             const int idx = index_arg(L, 2, v.group_slots.size());

@@ -477,6 +477,9 @@ local function groupProfilesCard(view, s, bh)
     if P.Primary("Launch group", 0, bh, gp ~= nil) then API.pregame.LoginDo("launchGroup") end
     P.Tip("Launch enabled slots in profile launch order using saved keyring credentials")
     ui.SameLine()
+    if P.Primary("Launch Groups 1-4", 0, bh, #profiles > 0) then API.pregame.LoginDo("launchGroups1To4") end
+    P.Tip("Launch all enabled slots in Groups 1-4 at once")
+    ui.SameLine()
     if ui.Button(selSlot and ("Launch " .. (selSlot.character ~= "" and selSlot.character or selSlot.account))
         or "Launch character", 0, bh) then
       if selSlot then API.pregame.LoginDo("launchGroupSlot", view.groupSlotSelected) end

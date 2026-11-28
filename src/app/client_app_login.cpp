@@ -297,6 +297,9 @@ void ClientApp::login_action(ui::LoginAction action) {
     case ui::LoginAction::LaunchGroup:
         launch_group();
         break;
+    case ui::LoginAction::LaunchGroups1To4:
+        launch_groups_1_to_4();
+        break;
     case ui::LoginAction::LaunchGroupSlot:
         launch_group_slot(login_view_.group_slot_choice);
         break;
@@ -1648,6 +1651,56 @@ void ClientApp::launch_group() {
     } else {
         login_view_.status = {
             std::format("Launched {} slot(s) from '{}' ({} disabled).", started, gp.name, skipped), false};
+    }
+}
+
+void ClientApp::launch_groups_1_to_4() {
+    std::vector<const core::GroupProfile*> targets;
+    for (const auto& gp : loaded_group_profiles_) {
+        std::string low = gp.id;
+        for (char& ch : low) ch = ascii_lower(ch);
+        if (low == "mq_group1" || low == "mq_group2" || low == "mq_group3" || low == "mq_group4" ||
+            low == "group1" || low == "group2" || low == "group3" || low == "group4") {
+            targets.push_back(&gp);
+        }
+    }
+    if (targets.empty()) {
+        for (std::size_t i = 0; i < loaded_group_profiles_.size() && i < 4; ++i) {
+            targets.push_back(&loaded_group_profiles_[i]);
+        }
+    }
+    if (targets.empty()) {
+        login_view_.status = {"No group profiles found to launch.", true};
+        return;
+    }
+
+    int started = 0;
+    int groups_launched = 0;
+    std::string first_err;
+    for (const auto* gp : targets) {
+        if (!gp || gp->slots.empty()) continue;
+        bool any_in_group = false;
+        for (const auto& slot : gp->slots) {
+            if (!slot.enabled) continue;
+            std::string err;
+            if (launch_group_slot_process(*gp, slot, false, err)) {
+                ++started;
+                any_in_group = true;
+            } else if (first_err.empty()) {
+                first_err = err;
+            }
+        }
+        if (any_in_group) ++groups_launched;
+    }
+    refresh_group_slot_statuses(true);
+    if (started == 0 && !first_err.empty()) {
+        login_view_.status = {first_err, true};
+    } else if (!first_err.empty()) {
+        login_view_.status = {
+            std::format("Launched {} slot(s) across {} group(s); warning: {}", started, groups_launched, first_err), true};
+    } else {
+        login_view_.status = {
+            std::format("Launched {} slot(s) across {} group(s) (Groups 1-4).", started, groups_launched), false};
     }
 }
 

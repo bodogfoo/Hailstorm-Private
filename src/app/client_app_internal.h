@@ -757,6 +757,7 @@ private:
     void refresh_group_slot_statuses(bool force = false);
     void select_group_profile(std::string_view id);
     void launch_group();
+    void launch_groups_1_to_4();
     void launch_group_slot(int slot_number);
     void stop_group();
     void force_stop_group();
