@@ -169,9 +169,9 @@ TEST_CASE("LootDecisionEngine: active stage, completed epic, conflicts, no-drop,
     EpicDefinitionCatalog cat;
     cat.load_builtin_defaults();
     const EpicDefinition* war_v2 = cat.find_by_id("war_ez_v2");
-    const EpicDefinition* war_1_0 = cat.find_by_id("war_1_0");
+    const EpicDefinition* war_1_5 = cat.find_by_id("war_1_5");
     REQUIRE(war_v2 != nullptr);
-    REQUIRE(war_1_0 != nullptr);
+    REQUIRE(war_1_5 != nullptr);
 
     // Frankdatank at stage 6 missing Champion's Final Seal
     CharacterEpicProfile frank;
@@ -192,14 +192,12 @@ TEST_CASE("LootDecisionEngine: active stage, completed epic, conflicts, no-drop,
         norosun, &cat);
     CHECK(norosun.has_completed_epic);
 
-    // Upgrade path test: war_1_0 -> war_ez_v2
+    // Upgrade path test: war_1_5 -> war_2_0
     CharacterEpicProfile upg;
-    ProgressDetector::mark_stage_complete(*war_1_0, upg, "stage_1_briar", 100);
-    ProgressDetector::mark_stage_complete(*war_1_0, upg, "stage_2_blades", 101);
     ProgressDetector::scan_and_reconcile(
-        *war_1_0,
+        *war_1_5,
         make_snap("ez", "Upgrader", "WAR", "Group1", 200,
-                  {{10908, "Jagged Blade of War", 1, true, false, true, true, false}}),
+                  {{0, "Champion's Sword of Eternal Power", 1, true, false, true, true, false}}),
         upg, &cat);
     CHECK(upg.state == EpicProgressState::CompletedWithUpgrade);
 

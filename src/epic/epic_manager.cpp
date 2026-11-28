@@ -428,7 +428,12 @@ bool EpicManager::restore_database(const std::filesystem::path& path, std::strin
 std::vector<CharacterEpicProfile> EpicManager::profiles_snapshot() const {
     std::lock_guard<std::mutex> lock(mu_);
     sync_from_disk_if_newer_unlocked();
-    return store_.profiles();
+    auto out = store_.profiles();
+    std::sort(out.begin(), out.end(), [](const CharacterEpicProfile& a, const CharacterEpicProfile& b) {
+        if (a.group_name != b.group_name) return a.group_name < b.group_name;
+        return a.character < b.character;
+    });
+    return out;
 }
 
 std::vector<EpicDefinition> EpicManager::definitions_snapshot() const {

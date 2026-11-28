@@ -180,40 +180,6 @@ void EpicDefinitionCatalog::clear() {
 void EpicDefinitionCatalog::load_builtin_defaults() {
     definitions_.clear();
 
-    // Warrior Epic 1.0 (Classic)
-    {
-        std::vector<EpicStageDefinition> stages;
-        EpicStageDefinition s1;
-        s1.stage_id = "stage_1_briar";
-        s1.order = 1;
-        s1.name = "Red Dragon Scales & Green Dragon Scales";
-        s1.required_zones = {"nagafen", "skyfire"};
-        s1.required_items = {
-            make_req(11622, "Red Dragon Scales", 1, true, true, "nagafen", "Lord Nagafen"),
-            make_req(11623, "Green Dragon Scales", 1, true, true, "skyfire", "Severilous"),
-        };
-        stages.push_back(std::move(s1));
-
-        EpicStageDefinition s2;
-        s2.stage_id = "stage_2_blades";
-        s2.order = 2;
-        s2.name = "Jagged Blade of War Components";
-        s2.prerequisites = {"stage_1_briar"};
-        s2.required_zones = {"planeofair", "karnor"};
-        s2.required_items = {
-            make_req(20669, "Spiroc Wingblade", 1, true, true, "planeofair"),
-            make_req(20670, "Ancient Blade", 1, true, true, "karnor"),
-        };
-        s2.is_completion_stage = true;
-        s2.completion_reward_ids = {10908};
-        s2.completion_reward_names = {"Jagged Blade of War"};
-        stages.push_back(std::move(s2));
-
-        definitions_.push_back(make_simple_class_epic(
-            "war_1_0", "EQ1", "Epic 1.0", "WAR", 10908, "Jagged Blade of War",
-            std::move(stages), "war_ez_v2"));
-    }
-
     // Warrior EZ Server Variant 2 (multi-stage progression with Stage 6 turn-in)
     {
         std::vector<EpicStageDefinition> stages;
@@ -257,33 +223,7 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
         definitions_.push_back(std::move(def));
     }
 
-    // Cleric Epic 1.0 & EZ Variant
-    {
-        EpicStageDefinition s1;
-        s1.stage_id = "stage_1";
-        s1.order = 1;
-        s1.name = "Singed Scroll & Pearlescent Fragment";
-        s1.required_zones = {"burningwood", "skyfire"};
-        s1.required_items = {
-            make_req(28001, "Singed Scroll", 1, true, true, "burningwood"),
-            make_req(28002, "Pearlescent Fragment", 1, true, true, "skyfire"),
-        };
-        EpicStageDefinition s2;
-        s2.stage_id = "stage_2";
-        s2.order = 2;
-        s2.name = "Orb of Clear Water";
-        s2.prerequisites = {"stage_1"};
-        s2.required_zones = {"timorous"};
-        s2.required_items = {make_req(28003, "Orb of Clear Water", 1, true, true, "timorous")};
-        s2.is_completion_stage = true;
-        s2.completion_reward_ids = {5532};
-        s2.completion_reward_names = {"Water Sprinkler of Nem Ankh"};
-        definitions_.push_back(make_simple_class_epic(
-            "clr_1_0", "EQ1", "Epic 1.0", "CLR", 5532, "Water Sprinkler of Nem Ankh",
-            {std::move(s1), std::move(s2)}, "clr_ez_2_0"));
-    }
-
-    // Remaining standard EQ1/EZ class epics: Epic 1.5 (default) + Epic 2.0 + Epic 1.0
+    // Standard EZ/EQ class epics: Epic 1.5 (default) + Epic 2.0 (Epic 1.0 is granted at join and not tracked)
     struct ClassEpic15_20 {
         const char* cls;
         const char* item15_req;
@@ -369,20 +309,6 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
                 {std::move(st)});
             d20.self_verifies_on_completion_item = true;
             definitions_.push_back(std::move(d20));
-        }
-
-        // Epic 1.0 (skip WAR/CLR which already have detailed 1.0 definitions above)
-        if (cls_low != "war" && cls_low != "clr") {
-            EpicStageDefinition st;
-            st.stage_id = "stage_1";
-            st.order = 1;
-            st.name = std::string(c.cls) + " Epic 1.0 Quest";
-            st.required_zones = {"kedge"};
-            st.is_completion_stage = true;
-            st.completion_reward_names = {c.comp10_name};
-            definitions_.push_back(make_simple_class_epic(
-                cls_low + "_1_0", "EQ1", "Epic 1.0", c.cls, 0, c.comp10_name,
-                {std::move(st)}, cls_low + "_1_5"));
         }
     }
 }

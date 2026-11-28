@@ -358,6 +358,7 @@ bool EpicProgressStore::import_json(std::string_view json_text, std::string* err
         for (const auto& pv : std::get<JsonArray>(profs->data)) {
             if (!pv.is_object()) continue;
             CharacterEpicProfile p = parse_profile(pv);
+            if (iequals(p.epic_variant, "Epic 1.0")) continue; // Epic 1.0 is granted at join and not tracked
             if (!p.character.empty() && !p.server.empty()) {
                 upsert_profile(std::move(p));
             }
