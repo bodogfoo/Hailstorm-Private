@@ -2294,6 +2294,14 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
                      : "Character epic profile not found.";
         return ok;
     }
+    if (act == "complete_epic") {
+        const auto k = parse_key(arg1);
+        const bool ok = epic_manager_->set_manual_state(
+            k, epic::EpicProgressState::Completed, "completed", true, false, now_ms, "Confirmed Epic complete by user");
+        out_msg = ok ? std::format("Confirmed {} epic complete.", k.character)
+                     : "Character epic profile not found.";
+        return ok;
+    }
     if (act == "set_variant") {
         // arg1 = "server|char|class", arg2 = variant_name
         auto k = parse_key(std::string(arg1) + "|");

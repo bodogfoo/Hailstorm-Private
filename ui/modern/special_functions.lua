@@ -739,6 +739,15 @@ local function drawEpicTab()
           runEpicDo("mark_stage", keyStr, stg, epicManualReason)
         end
         ui.SameLine()
+        if ui.SmallButton("Confirm Epic Complete##epConfComp") then
+          runEpicDo("complete_epic", keyStr)
+        end
+        ui.SameLine()
+        if ui.SmallButton("Start Epic 2.0##epStart20") then
+          local baseKey = string.format("%s|%s|%s", p.server or "", p.character or "", p.classShort or "")
+          runEpicDo("set_variant", baseKey, "Epic 2.0")
+        end
+        ui.SameLine()
         if ui.SmallButton("Rollback Manual Change##epRollback") then
           runEpicDo("rollback", keyStr)
         end

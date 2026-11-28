@@ -123,6 +123,9 @@ std::string EpicManager::resolve_epic_id_unlocked(std::string_view server,
             return p.epic_id;
         }
     }
+    if (const auto* d = catalog_.find_for_character(class_short, "Epic 1.5", server)) {
+        return d->epic_id;
+    }
     if (const auto* d = catalog_.find_for_character(class_short, "", server)) {
         return d->epic_id;
     }

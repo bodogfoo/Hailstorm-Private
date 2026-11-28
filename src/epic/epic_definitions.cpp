@@ -280,47 +280,81 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
             {std::move(s1), std::move(s2)}, "clr_ez_2_0"));
     }
 
-    // Remaining standard EQ1/EZ class epics so every class has a baseline variant
-    struct ClassSeed {
-        const char* id;
+    // Remaining standard EQ1/EZ class epics: Epic 1.5 (default) + Epic 2.0 + Epic 1.0
+    struct ClassEpic15_20 {
         const char* cls;
-        const char* variant;
-        std::uint32_t item_id;
-        const char* item_name;
-        std::uint32_t comp_id;
-        const char* comp_name;
-        const char* zone;
+        const char* item15_req;
+        const char* comp15_name;
+        const char* item20_req;
+        const char* comp20_name;
+        const char* comp10_name;
     };
-    const ClassSeed seeds[] = {
-        {"clr_ez_2_0", "CLR", "Epic 2.0", 92001, "Aegis of Harmony Fragment", 20076, "Aegis of Superior Divinity", "anguish"},
-        {"pal_1_0", "PAL", "Epic 1.0", 11044, "SoulFire", 10099, "Fiery Defender", "skyfire"},
-        {"shd_1_0", "SHD", "Epic 1.0", 14380, "Soul Leech, Dark Sword of Blood", 14383, "Innoruuk's Curse", "hole"},
-        {"rng_1_0", "RNG", "Epic 1.0", 20487, "Shattered Emerald of Corruption", 20488, "Swiftwind", "planeofhate"},
-        {"dru_1_0", "DRU", "Epic 1.0", 20490, "Pod of Seawater", 20490, "Nature Walkers Scimitar", "kedge"},
-        {"mnk_1_0", "MNK", "Epic 1.0", 10651, "Celestial Fists", 10652, "Celestial Fists", "chardok"},
-        {"brd_1_0", "BRD", "Epic 1.0", 20541, "Kedge Backbone", 20542, "Singing Short Sword", "kedge"},
-        {"rog_1_0", "ROG", "Epic 1.0", 11056, "Stained Parchment", 11057, "Ragebringer", "kedge"},
-        {"shm_1_0", "SHM", "Epic 1.0", 10649, "Child's Tear", 10650, "Spear of Fate", "fearplane"},
-        {"nec_1_0", "NEC", "Epic 1.0", 20543, "Tome of Miragul", 20544, "Scythe of the Shadowed Soul", "everfrost"},
-        {"wiz_1_0", "WIZ", "Epic 1.0", 14340, "Blue Crystal Staff", 14341, "Staff of the Four", "kedge"},
-        {"mag_1_0", "MAG", "Epic 1.0", 28033, "Crown of Elemental Mastery", 28034, "Orb of Mastery", "planeofair"},
-        {"enc_1_0", "ENC", "Epic 1.0", 10648, "Prince Selrach's Head", 10650, "Staff of the Serpent", "chardok"},
-        {"bst_1_5", "BST", "Epic 1.5", 52910, "Totem of the Feral", 52911, "Savage Lord's Totem", "anguish"},
-        {"ber_1_5", "BER", "Epic 1.5", 18397, "Bloodied Axe Head", 18398, "Raging Taelosian Alloy Axe", "anguish"},
+    const ClassEpic15_20 all_classes[] = {
+        {"WAR", "Warrior Epic 1.5 Stone", "Champion's Sword of Eternal Power", "Orb of Crimson Bull", "Kreljnok's Sword of Eternal Power", "Jagged Blade of War"},
+        {"CLR", "Cleric Epic 1.5 Scroll", "Harmony of the Soul", "Orb of Crimson Bull", "Aegis of Superior Divinity", "Water Sprinkler of Nem Ankh"},
+        {"PAL", "Paladin Epic 1.5 Hilt", "Redemption", "Orb of Crimson Bull", "Nightbane, Sword of the Valiant", "Fiery Defender"},
+        {"SHD", "Shadowknight Epic 1.5 Essence", "Innoruuk's Dark Blessing", "Orb of Crimson Bull", "Nightmare, Blade of Darkness", "Innoruuk's Curse"},
+        {"RNG", "Ranger Epic 1.5 Heartwood", "Heartwood Blade", "Orb of Crimson Bull", "Aurora, the Heartwood Blade", "Swiftwind"},
+        {"DRU", "Druid Epic 1.5 Bramble", "Staff of Living Brambles", "Orb of Crimson Bull", "Staff of Everliving Brambles", "Nature Walkers Scimitar"},
+        {"MNK", "Monk Epic 1.5 Sash", "Fistwraps of Celestial Discipline", "Orb of Crimson Bull", "Transcended Fistwraps of Immortality", "Celestial Fists"},
+        {"BRD", "Bard Epic 1.5 Prism", "Prismatic Dragon Blade", "Orb of Crimson Bull", "Blade of Vesagran", "Singing Short Sword"},
+        {"ROG", "Rogue Epic 1.5 Venom", "Fatestealer", "Orb of Crimson Bull", "Nightshade, Blade of Entropy", "Ragebringer"},
+        {"SHM", "Shaman Epic 1.5 Spirit", "Crafted Talisman of Fates", "Orb of Crimson Bull", "Blessed Spiritstaff of the Heyokah", "Spear of Fate"},
+        {"NEC", "Necromancer Epic 1.5 Bone", "Soulwhisper", "Orb of Crimson Bull", "Deathwhisper", "Scythe of the Shadowed Soul"},
+        {"WIZ", "Wizard Epic 1.5 Rune", "Staff of Phenomenal Power", "Orb of Crimson Bull", "Staff of Prismatic Power", "Staff of the Four"},
+        {"MAG", "Magician Epic 1.5 Core", "Staff of Elemental Essence", "Orb of Crimson Bull", "Focus of Primal Elements", "Orb of Mastery"},
+        {"ENC", "Enchanter Epic 1.5 Gem", "Oculus of Persuasion", "Orb of Crimson Bull", "Staff of Eternal Eloquence", "Staff of the Serpent"},
+        {"BST", "Beastlord Epic 1.5 Totem", "Savage Lord's Totem", "Orb of Crimson Bull", "Spiritcaller Totem of the Feral", "Spiritcaller Totem"},
+        {"BER", "Berserker Epic 1.5 Head", "Raging Taelosian Alloy Axe", "Orb of Crimson Bull", "Vengeful Taelosian Blood Axe", "Raging Taelosian Alloy Axe"},
     };
 
-    for (const auto& s : seeds) {
-        EpicStageDefinition st;
-        st.stage_id = "stage_1";
-        st.order = 1;
-        st.name = std::string(s.cls) + " " + s.variant + " Primary Quest";
-        st.required_zones = {s.zone};
-        st.required_items = {make_req(s.item_id, s.item_name, 1, true, true, s.zone)};
-        st.is_completion_stage = true;
-        st.completion_reward_ids = {s.comp_id};
-        st.completion_reward_names = {s.comp_name};
-        definitions_.push_back(make_simple_class_epic(
-            s.id, "EQ1", s.variant, s.cls, s.comp_id, s.comp_name, {std::move(st)}));
+    for (const auto& c : all_classes) {
+        std::string cls_low(c.cls);
+        for (char& ch : cls_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+        // Epic 1.5 (first in catalog for each class so 1.5 is the default)
+        {
+            EpicStageDefinition st;
+            st.stage_id = "stage_1";
+            st.order = 1;
+            st.name = std::string(c.cls) + " Epic 1.5 Quest";
+            st.required_zones = {"qvic", "txevu"};
+            st.required_items = {make_req(0, c.item15_req, 1, true, true, "qvic")};
+            st.is_completion_stage = true;
+            st.completion_reward_names = {c.comp15_name};
+            definitions_.push_back(make_simple_class_epic(
+                cls_low + "_1_5", "EQ1", "Epic 1.5", c.cls, 0, c.comp15_name,
+                {std::move(st)}, cls_low + "_2_0"));
+        }
+
+        // Epic 2.0
+        {
+            EpicStageDefinition st;
+            st.stage_id = "stage_1";
+            st.order = 1;
+            st.name = std::string(c.cls) + " Epic 2.0 Quest";
+            st.required_zones = {"anguish"};
+            st.required_items = {make_req(0, c.item20_req, 1, true, true, "anguish")};
+            st.is_completion_stage = true;
+            st.completion_reward_names = {c.comp20_name};
+            definitions_.push_back(make_simple_class_epic(
+                cls_low + "_2_0", "EQ1", "Epic 2.0", c.cls, 0, c.comp20_name,
+                {std::move(st)}));
+        }
+
+        // Epic 1.0 (skip WAR/CLR which already have detailed 1.0 definitions above)
+        if (cls_low != "war" && cls_low != "clr") {
+            EpicStageDefinition st;
+            st.stage_id = "stage_1";
+            st.order = 1;
+            st.name = std::string(c.cls) + " Epic 1.0 Quest";
+            st.required_zones = {"kedge"};
+            st.is_completion_stage = true;
+            st.completion_reward_names = {c.comp10_name};
+            definitions_.push_back(make_simple_class_epic(
+                cls_low + "_1_0", "EQ1", "Epic 1.0", c.cls, 0, c.comp10_name,
+                {std::move(st)}, cls_low + "_1_5"));
+        }
     }
 }
 
@@ -345,6 +379,7 @@ const EpicDefinition* EpicDefinitionCatalog::find_for_character(std::string_view
                                                                   std::string_view variant_name,
                                                                   std::string_view server_name) const {
     const EpicDefinition* fallback = nullptr;
+    const EpicDefinition* epic15_fallback = nullptr;
     for (const auto& d : definitions_) {
         if (!d.supports_class(class_short)) continue;
         if (!d.supports_server(server_name)) continue;
@@ -352,11 +387,14 @@ const EpicDefinition* EpicDefinitionCatalog::find_for_character(std::string_view
             if (iequals(d.variant_name, variant_name) || iequals(d.epic_id, variant_name)) {
                 return &d;
             }
-        } else if (!fallback) {
-            fallback = &d;
+        } else {
+            if (iequals(d.variant_name, "Epic 1.5") && !epic15_fallback) {
+                epic15_fallback = &d;
+            }
+            if (!fallback) fallback = &d;
         }
     }
-    return fallback;
+    return epic15_fallback ? epic15_fallback : fallback;
 }
 
 std::vector<const EpicDefinition*> EpicDefinitionCatalog::variants_for_class(std::string_view class_short,
