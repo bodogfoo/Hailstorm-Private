@@ -246,6 +246,10 @@ UI_METHOD("SortItems", "inventory", "SortItems", kCapActions)
 UI_METHOD("StopItemJob", "inventory", "StopItemJob", kCapActions)
 UI_METHOD("TakeItemSearch", "inventory", "TakeItemSearch", 0)
 
+// lineups
+UI_METHOD("LineupsDo", "lineups", "Do", kCapActions | kCapCommands)
+UI_METHOD("LineupsStatus", "lineups", "Status", 0)
+
 // luasocials
 UI_METHOD("LuaComplete", "luasocials", "Complete", 0)
 UI_METHOD("LuaSocialDryRun", "luasocials", "DryRun", kCapCommands | kCapActions)

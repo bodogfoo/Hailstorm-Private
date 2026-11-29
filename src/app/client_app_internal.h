@@ -12,6 +12,7 @@
 #include "combat/combat_engine.h"
 #include "combat/combat_profile.h"
 #include "combat/engine_selection.h"
+#include "combat/spell_lineups.h"
 #include "epic/epic_manager.h"
 #include "app/frame_pace.h"
 #include "core/group_profile.h"
@@ -533,6 +534,8 @@ public:
         };
         automation_ = std::make_unique<Automation>(aenv);
         combat_engine_ = std::make_unique<combat::CombatEngine>();
+        lineup_store_ = std::make_unique<combat::SpellLineupStore>(platform::data_dir());
+        lineup_store_->initialize();
         epic_manager_ = std::make_unique<epic::EpicManager>(platform::data_dir());
         epic_manager_->initialize();
         auto_headless_others_ = config_.get_bool("multibox.auto_headless_others", true);
@@ -577,6 +580,11 @@ public:
         automation_->hooks().add_command(plugin::Hooks::kClient, "/epicloot", [this](std::string_view args) {
             run_slash_epic(args);
         });
+        auto toggle_lineups = [this](std::string_view) {
+            if (ui_api_) ui_api_->toggle("SpellLineupsWnd");
+        };
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/lineups", toggle_lineups);
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/spelllineups", toggle_lineups);
         automation_->hooks().add_command(plugin::Hooks::kClient, "/porterall", [this](std::string_view args) {
             std::string msg;
             const bool ok = handle_commander_command("porter_all", "all", args, msg);
@@ -1254,9 +1262,13 @@ private:
     bool handle_commander_command(std::string_view action, std::string_view target,
                                   std::string_view arg, std::string& out_msg);
     std::unique_ptr<combat::CombatEngine> combat_engine_;
+    std::unique_ptr<combat::SpellLineupStore> lineup_store_;
     std::unique_ptr<epic::EpicManager> epic_manager_;
     std::uint32_t last_evaluated_epic_corpse_id_ = 0;
     void scan_epic_self();
+    bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,
+                               std::string_view arg3, std::string& out_msg);
+    void apply_local_lineup_scenario(combat::LineupScenario scenario);
     bool handle_epic_command(std::string_view action, std::string_view arg1, std::string_view arg2,
                              std::string_view arg3, std::string& out_msg);
     void run_slash_epic(std::string_view args);

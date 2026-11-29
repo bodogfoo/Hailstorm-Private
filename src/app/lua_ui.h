@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include "combat/combat_types.h"
+#include "combat/spell_lineups.h"
 #include "epic/epic_types.h"
 #include "epic/loot_decision_engine.h"
 #include <future>
@@ -413,6 +414,13 @@ struct UiHost {
         std::function<bool(std::string_view action, std::string_view arg, std::string& message)> command;
     };
     CombatBridge combat;
+
+    struct LineupsBridge {
+        std::function<std::vector<combat::CharacterLineupConfig>()> status;
+        std::function<bool(std::string_view action, std::string_view arg1, std::string_view arg2,
+                           std::string_view arg3, std::string& message)> command;
+    };
+    LineupsBridge lineups;
 
     mq::RGMercsBridge* rgmercs = nullptr;
     std::string rgmercs_server;

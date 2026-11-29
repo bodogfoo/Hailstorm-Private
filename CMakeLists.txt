@@ -598,6 +598,7 @@ add_library(hailstone_engine STATIC
   src/epic/epic_manager.cpp
   src/combat/combat_profile.cpp
   src/combat/spell_manager.cpp
+  src/combat/spell_lineups.cpp
   src/combat/movement_controller.cpp
   src/combat/combat_engine.cpp
   src/combat/engine_selection.cpp

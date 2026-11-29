@@ -211,6 +211,10 @@ local function drawPorterTab()
   if ui.SmallButton("Combat Controller") then
     API.windows.Show("CombatWnd", true)
   end
+  ui.SameLine()
+  if ui.SmallButton("Spell Lineups") then
+    API.windows.Show("SpellLineupsWnd", true)
+  end
 
   if lastMsg ~= "" then
     colored(lastOk and C.good or C.danger, lastMsg)

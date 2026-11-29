@@ -1202,6 +1202,14 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         return ack;
     }
 
+    if (verb == "/hlineup") {
+        const auto sc = combat::parse_lineup_scenario(rest);
+        apply_local_lineup_scenario(sc);
+        ack.ok = true;
+        ack.message = std::string("Applied lineup scenario: ") + combat::lineup_scenario_name(sc);
+        return ack;
+    }
+
     // Commander -> one client, engine-aware: the All Assist Me and reload buttons
     // broadcast this so each client applies it on the engine that owns it (the
     // native profile, or RG Mercs' own binds) and answers with its own result.
@@ -2196,6 +2204,9 @@ void ClientApp::scan_epic_self() {
     const auto snap = epic::snapshot_from_inventory(
         conn_->inventory(), srv, conn_->character_name(), cls, grp, opts_.account, now_ms, {}, &conn_->tasks());
     epic_manager_->scan_character(snap);
+    if (lineup_store_ && !cls.empty()) {
+        lineup_store_->ensure_character(srv, conn_->character_name(), cls, grp, now_ms);
+    }
 }
 
 void ClientApp::evaluate_epic_loot_session() {
@@ -2434,6 +2445,127 @@ void ClientApp::run_slash_epic(std::string_view args) {
     if (conn_ && !msg.empty()) {
         conn_->show_chat(msg, ok ? 15 : 0xd);
     }
+}
+
+void ClientApp::apply_local_lineup_scenario(combat::LineupScenario scenario) {
+    if (!lineup_store_ || !combat_engine_ || !conn_) return;
+    const auto& world = conn_->world();
+    auto me_it = world.spawns.find(world.player_id);
+    std::string cls = me_it != world.spawns.end() ? std::string(game::class_short_name(me_it->second.class_id)) : "";
+    std::string srv = !server_profile_.name.empty() ? server_profile_.name : server_profile_.id;
+    if (srv.empty()) srv = "default";
+    std::string grp = !opts_.profile.empty() ? std::filesystem::path(opts_.profile).stem().string() : active_commander_profile_;
+    if (iequals(grp, "mq_group1") || iequals(grp, "group1")) grp = "Group 1";
+    else if (iequals(grp, "mq_group2") || iequals(grp, "group2")) grp = "Group 2";
+    else if (iequals(grp, "mq_group3") || iequals(grp, "group3")) grp = "Group 3";
+    else if (iequals(grp, "mq_group4") || iequals(grp, "group4")) grp = "Group 4";
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+    auto cfg = lineup_store_->ensure_character(srv, conn_->character_name(), cls, grp, now_ms);
+    lineup_store_->set_active_scenario(conn_->character_name(), scenario, now_ms);
+    combat::apply_lineup_to_profile(cfg, scenario, combat_engine_->mutable_profile());
+    combat_engine_->request_rememorize();
+}
+
+bool ClientApp::handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,
+                                      std::string_view arg3, std::string& out_msg) {
+    if (!lineup_store_) {
+        out_msg = "Spell lineup store offline";
+        return false;
+    }
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+
+    if (action == "apply") {
+        const auto sc = combat::parse_lineup_scenario(arg2);
+        if (iequals(arg1, "all")) {
+            lineup_store_->set_all_scenario(sc, now_ms);
+            apply_local_lineup_scenario(sc);
+            if (bus_.connected()) {
+                ipc::CommandPacket pkt;
+                pkt.scope = ipc::CommandScope::AllExceptSelf;
+                pkt.command = std::string("/hlineup apply ") + combat::lineup_scenario_name(sc);
+                bus_.send_command(std::move(pkt));
+            }
+            out_msg = std::format("Applied '{}' lineup to all characters.", combat::lineup_scenario_name(sc));
+            return true;
+        }
+        if (arg1.starts_with("group:")) {
+            const std::string_view grp = arg1.substr(6);
+            lineup_store_->set_all_scenario(sc, now_ms, grp);
+            for (const auto& c : lineup_store_->all_snapshots()) {
+                if (!iequals(c.group_name, grp)) continue;
+                if (conn_ && iequals(c.character, conn_->character_name())) {
+                    apply_local_lineup_scenario(sc);
+                } else if (bus_.connected()) {
+                    ipc::CommandPacket pkt;
+                    pkt.scope = ipc::CommandScope::TargetPeer;
+                    pkt.target = c.character;
+                    pkt.command = std::string("/hlineup apply ") + combat::lineup_scenario_name(sc);
+                    bus_.send_command(std::move(pkt));
+                }
+            }
+            out_msg = std::format("Applied '{}' lineup to {}.", combat::lineup_scenario_name(sc), grp);
+            return true;
+        }
+        lineup_store_->set_active_scenario(arg1, sc, now_ms);
+        if (conn_ && iequals(arg1, conn_->character_name())) {
+            apply_local_lineup_scenario(sc);
+        } else if (bus_.connected()) {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::TargetPeer;
+            pkt.target = std::string(arg1);
+            pkt.command = std::string("/hlineup apply ") + combat::lineup_scenario_name(sc);
+            bus_.send_command(std::move(pkt));
+        }
+        out_msg = std::format("Applied '{}' lineup to {}.", combat::lineup_scenario_name(sc), arg1);
+        return true;
+    }
+
+    if (action == "set_slot") {
+        // arg1 = character, arg2 = scenario, arg3 = "gem1based|spell_name|target|cond|prio"
+        const auto sc = combat::parse_lineup_scenario(arg2);
+        std::vector<std::string> parts;
+        std::size_t st = 0;
+        while (st <= arg3.size()) {
+            auto p = arg3.find('|', st);
+            if (p == std::string_view::npos) { parts.emplace_back(arg3.substr(st)); break; }
+            parts.emplace_back(arg3.substr(st, p - st));
+            st = p + 1;
+        }
+        if (parts.size() < 2) {
+            out_msg = "Invalid slot payload";
+            return false;
+        }
+        combat::ScenarioGemSlot slot;
+        try { slot.gem_index = std::max(0, std::stoi(parts[0]) - 1); } catch (...) { slot.gem_index = 0; }
+        slot.spell_name = parts[1];
+        if (parts.size() >= 3) slot.target_kind = combat::parse_target_kind(parts[2]);
+        if (parts.size() >= 4) slot.condition = combat::parse_combat_condition(parts[3]);
+        if (parts.size() >= 5) {
+            try { slot.priority = std::stoi(parts[4]); } catch (...) {}
+        }
+        const bool ok = lineup_store_->set_slot(arg1, sc, slot, now_ms);
+        if (ok && conn_ && iequals(arg1, conn_->character_name())) {
+            apply_local_lineup_scenario(sc);
+        }
+        out_msg = ok ? std::format("Saved Gem {} '{}' for {} ({}).", slot.gem_index + 1, slot.spell_name, arg1, arg2)
+                     : "Character not found in lineup store.";
+        return ok;
+    }
+
+    if (action == "reset") {
+        const auto sc = combat::parse_lineup_scenario(arg2);
+        const bool ok = lineup_store_->reset_character_scenario(arg1, sc, now_ms);
+        if (ok && conn_ && iequals(arg1, conn_->character_name())) {
+            apply_local_lineup_scenario(sc);
+        }
+        out_msg = ok ? std::format("Reset {} ({}) to class defaults.", arg1, arg2) : "Character not found.";
+        return ok;
+    }
+
+    out_msg = "Unknown lineup command";
+    return false;
 }
 
 } // namespace client_internal

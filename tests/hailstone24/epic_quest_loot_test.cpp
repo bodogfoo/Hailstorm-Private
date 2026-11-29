@@ -14,6 +14,7 @@
 #include "epic/epic_manager.h"
 #include "epic/epic_store.h"
 #include "epic/epic_types.h"
+#include "combat/spell_lineups.h"
 #include "epic/loot_decision_engine.h"
 #include "epic/progress_detector.h"
 #include "game/inventory.h"
@@ -376,4 +377,38 @@ TEST_CASE("Guild Quests: Casters/Fighters Guild ring and Alt+Q TaskState progres
     REQUIRE(snap.guild_quests[1].objectives.size() == 1);
     CHECK(snap.guild_quests[1].objectives[0].done_count == 3);
     CHECK(snap.guild_quests[1].objectives[0].goal_count == 10);
+}
+
+TEST_CASE("SpellLineups: scenarios, RGMercs-style class defaults, UI contracts, and persistence") {
+    CHECK(app::ui_call_caps("LineupsStatus") == std::optional<std::uint32_t>{0u});
+    CHECK(app::ui_call_caps("LineupsDo") ==
+          std::optional<std::uint32_t>{plugin::kCapActions | plugin::kCapCommands});
+
+    const fs::path sl_path = fs::path(HAILSTONE_SOURCE_DIR) / "ui/modern/spell_lineups.lua";
+    REQUIRE(fs::exists(sl_path));
+    lua_State* L = luaL_newstate();
+    REQUIRE(L != nullptr);
+    luaL_openlibs(L);
+    CHECK(luaL_loadfile(L, sl_path.string().c_str()) == LUA_OK);
+    lua_close(L);
+
+    const fs::path dir = make_temp_dir("lineups");
+    combat::SpellLineupStore store(dir);
+    REQUIRE(store.initialize());
+    auto clr = store.ensure_character("ez", "Gatupy", "CLR", "Group 1", 1000);
+    CHECK(clr.combat_slots.size() == 8);
+    CHECK(clr.regular_slots.size() == 8);
+    CHECK(clr.boss_slots.size() == 8);
+
+    combat::CombatProfile prof;
+    combat::apply_lineup_to_profile(clr, combat::LineupScenario::BossMode, prof);
+    CHECK(prof.mode == "boss");
+    CHECK(prof.loadout.size() == 8);
+    CHECK(prof.rules.size() == 8);
+
+    combat::apply_lineup_to_profile(clr, combat::LineupScenario::RegularCombat, prof);
+    CHECK(prof.mode == "regular");
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

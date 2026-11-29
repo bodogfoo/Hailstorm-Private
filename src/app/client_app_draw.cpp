@@ -430,6 +430,13 @@ void ClientApp::update_ui_host() {
             return handle_combat_command(action, arg, msg);
         };
     }
+    if (!h.lineups.status && lineup_store_) {
+        h.lineups.status = [this]() { return lineup_store_->all_snapshots(); };
+        h.lineups.command = [this](std::string_view action, std::string_view a1, std::string_view a2,
+                                   std::string_view a3, std::string& msg) -> bool {
+            return handle_lineup_command(action, a1, a2, a3, msg);
+        };
+    }
     if (!h.commander.status) {
         h.commander.status = [this]() -> UiHost::CommanderStatusSnapshot {
             return commander_status();

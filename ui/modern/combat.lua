@@ -521,6 +521,9 @@ local function drawClientsTab(s, h)
   ui.SameLine()
   if ui.SmallButton("Special Functions") then API.windows.Show("SpecialFunctionsWnd", true) end
   if ui.IsItemHovered() then ui.SetTooltip("Open Special Functions (Teleport zone dropdown & PORTER (ALL))") end
+  ui.SameLine()
+  if ui.SmallButton("Spell Lineups") then API.windows.Show("SpellLineupsWnd", true) end
+  if ui.IsItemHovered() then ui.SetTooltip("Open Spell Lineups (Combat, Regular Combat, Boss Mode)") end
 
   -- Command Acknowledgements / Failure / Timeout Log
   ui.Spacing()

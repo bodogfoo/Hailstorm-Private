@@ -424,6 +424,73 @@ int CommanderZones(lua_State* L) {
     return 1;
 }
 
+int LineupsStatus(lua_State* L) {
+    UiHost& h = host_of(L);
+    if (plugin_code() || !h.lineups.status) {
+        lua_createtable(L, 0, 2);
+        set_bool(L, "available", false);
+        return 1;
+    }
+    auto& list = plugin::lua_keep<std::vector<combat::CharacterLineupConfig>>(L);
+    plugin::cxx_guard(L, [&] { list = h.lineups.status(); });
+
+    lua_createtable(L, 0, 2);
+    set_bool(L, "available", true);
+    lua_createtable(L, static_cast<int>(list.size()), 0);
+    auto push_slots = [&](const char* key, const std::vector<combat::ScenarioGemSlot>& slots) {
+        lua_createtable(L, static_cast<int>(slots.size()), 0);
+        for (std::size_t j = 0; j < slots.size(); ++j) {
+            const auto& s = slots[j];
+            lua_createtable(L, 0, 8);
+            set_int(L, "gem", s.gem_index + 1);
+            set_str(L, "spellName", s.spell_name);
+            set_str(L, "target", combat::target_kind_name(s.target_kind));
+            set_str(L, "condition", combat::combat_condition_name(s.condition));
+            set_int(L, "priority", s.priority);
+            set_int(L, "minHpPct", s.min_hp_pct);
+            set_int(L, "maxHpPct", s.max_hp_pct);
+            set_bool(L, "enabled", s.enabled);
+            lua_rawseti(L, -2, static_cast<lua_Integer>(j + 1));
+        }
+        lua_setfield(L, -2, key);
+    };
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto& c = list[i];
+        lua_createtable(L, 0, 8);
+        set_str(L, "server", c.server);
+        set_str(L, "character", c.character);
+        set_str(L, "classShort", c.class_short);
+        set_str(L, "groupName", c.group_name);
+        set_str(L, "activeScenario", combat::lineup_scenario_name(c.active_scenario));
+        push_slots("combatSlots", c.combat_slots);
+        push_slots("regularSlots", c.regular_slots);
+        push_slots("bossSlots", c.boss_slots);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    lua_setfield(L, -2, "characters");
+    return 1;
+}
+
+int LineupsDo(lua_State* L) {
+    UiHost& h = host_of(L);
+    if (plugin_code() || !h.lineups.command) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, plugin_code() ? "Restricted" : "Spell lineups unavailable");
+        return 2;
+    }
+    const char* action = luaL_checkstring(L, 1);
+    const char* a1 = lua_isstring(L, 2) ? lua_tostring(L, 2) : "";
+    const char* a2 = lua_isstring(L, 3) ? lua_tostring(L, 3) : "";
+    const char* a3 = lua_isstring(L, 4) ? lua_tostring(L, 4) : "";
+    auto& msg = plugin::lua_keep<std::string>(L);
+    msg.clear();
+    bool ok = false;
+    plugin::cxx_guard(L, [&] { ok = h.lineups.command(action, a1, a2, a3, msg); });
+    lua_pushboolean(L, ok ? 1 : 0);
+    lua_pushlstring(L, msg.data(), msg.size());
+    return 2;
+}
+
 } // namespace
 
 void register_combat_api(lua_State* L, UiHost& host) {
@@ -433,6 +500,8 @@ void register_combat_api(lua_State* L, UiHost& host) {
              {"CommanderStatus", CommanderStatus},
              {"CommanderDo", CommanderDo},
              {"CommanderZones", CommanderZones},
+             {"LineupsStatus", LineupsStatus},
+             {"LineupsDo", LineupsDo},
          }) {
         lua_pushlightuserdata(L, &host);
         lua_pushcclosure(L, fn, 1);
