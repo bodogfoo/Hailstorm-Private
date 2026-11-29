@@ -2177,10 +2177,24 @@ void ClientApp::scan_epic_self() {
     std::string cls = me_it != world.spawns.end() ? std::string(game::class_short_name(me_it->second.class_id)) : "";
     std::string srv = !server_profile_.name.empty() ? server_profile_.name : server_profile_.id;
     if (srv.empty()) srv = "default";
+    std::string grp = active_commander_profile_;
+    if (grp.empty() && !opts_.profile.empty()) {
+        grp = std::filesystem::path(opts_.profile).stem().string();
+    }
+    if (grp.empty() && !combat_selection_group_.empty()) {
+        grp = combat_selection_group_;
+    }
+    if (iequals(grp, "mq_group1") || iequals(grp, "group1")) grp = "Group 1";
+    else if (iequals(grp, "mq_group2") || iequals(grp, "group2")) grp = "Group 2";
+    else if (iequals(grp, "mq_group3") || iequals(grp, "group3")) grp = "Group 3";
+    else if (iequals(grp, "mq_group4") || iequals(grp, "group4")) grp = "Group 4";
+    if (grp.empty() && !conn_->group().leader.empty()) {
+        grp = conn_->group().leader;
+    }
     const auto now_ms = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
     const auto snap = epic::snapshot_from_inventory(
-        conn_->inventory(), srv, conn_->character_name(), cls, active_commander_profile_, opts_.account, now_ms);
+        conn_->inventory(), srv, conn_->character_name(), cls, grp, opts_.account, now_ms);
     epic_manager_->scan_character(snap);
 }
 
