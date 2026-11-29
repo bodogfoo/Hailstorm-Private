@@ -236,6 +236,30 @@ CharacterEpicProfile parse_profile(const JsonValue& v) {
         if (const auto* f = po->find_ci("priority")) o.priority = f->as_int(50);
     }
     read_audit_history(v.find_ci("audit_history"), p.audit_history);
+    if (const auto* gq = v.find_ci("guild_quests"); gq && gq->is_array()) {
+        for (const auto& elem : std::get<JsonArray>(gq->data)) {
+            if (!elem.is_object()) continue;
+            GuildQuestStatus gs;
+            if (const auto* f = elem.find_ci("guild_type")) gs.guild_type = f->as_string();
+            if (const auto* f = elem.find_ci("state")) gs.state = f->as_string();
+            if (const auto* f = elem.find_ci("ring_found")) gs.ring_found = f->as_string();
+            if (const auto* f = elem.find_ci("quest_title")) gs.quest_title = f->as_string();
+            if (const auto* f = elem.find_ci("reason")) gs.reason = f->as_string();
+            if (const auto* obs = elem.find_ci("objectives"); obs && obs->is_array()) {
+                for (const auto& ov : std::get<JsonArray>(obs->data)) {
+                    if (!ov.is_object()) continue;
+                    GuildQuestObjective o;
+                    if (const auto* f = ov.find_ci("description")) o.description = f->as_string();
+                    if (const auto* f = ov.find_ci("item_name")) o.item_name = f->as_string();
+                    if (const auto* f = ov.find_ci("done_count")) o.done_count = f->as_int(0);
+                    if (const auto* f = ov.find_ci("goal_count")) o.goal_count = f->as_int(0);
+                    if (const auto* f = ov.find_ci("done")) o.done = f->as_bool(false);
+                    gs.objectives.push_back(std::move(o));
+                }
+            }
+            p.guild_quests.push_back(std::move(gs));
+        }
+    }
     return p;
 }
 
@@ -446,7 +470,29 @@ std::string EpicProgressStore::export_json() const {
             << ", \"require_confirm_no_drop\": " << (p.policy_override.require_confirm_no_drop ? "true" : "false")
             << ", \"priority\": " << p.policy_override.priority
             << "},\n";
-        out << "      \"audit_history\": "; write_audit_history(out, p.audit_history); out << "\n";
+        out << "      \"audit_history\": "; write_audit_history(out, p.audit_history); out << ",\n";
+        out << "      \"guild_quests\": [";
+        for (std::size_t gi = 0; gi < p.guild_quests.size(); ++gi) {
+            const auto& gs = p.guild_quests[gi];
+            if (gi > 0) out << ", ";
+            out << "{\"guild_type\": " << core::json_escape(gs.guild_type)
+                << ", \"state\": " << core::json_escape(gs.state)
+                << ", \"ring_found\": " << core::json_escape(gs.ring_found)
+                << ", \"quest_title\": " << core::json_escape(gs.quest_title)
+                << ", \"reason\": " << core::json_escape(gs.reason)
+                << ", \"objectives\": [";
+            for (std::size_t oi = 0; oi < gs.objectives.size(); ++oi) {
+                const auto& o = gs.objectives[oi];
+                if (oi > 0) out << ", ";
+                out << "{\"description\": " << core::json_escape(o.description)
+                    << ", \"item_name\": " << core::json_escape(o.item_name)
+                    << ", \"done_count\": " << o.done_count
+                    << ", \"goal_count\": " << o.goal_count
+                    << ", \"done\": " << (o.done ? "true" : "false") << "}";
+            }
+            out << "]}";
+        }
+        out << "]\n";
         out << "    }";
         if (i + 1 < profiles_.size()) out << ",";
         out << "\n";

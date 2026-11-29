@@ -199,6 +199,23 @@ struct CharacterPolicyOverride {
     int priority = 50;
 };
 
+struct GuildQuestObjective {
+    std::string description;
+    std::string item_name;
+    int done_count = 0;
+    int goal_count = 0;
+    bool done = false;
+};
+
+struct GuildQuestStatus {
+    std::string guild_type; // "Casters Guild" or "Fighters Guild"
+    std::string state;      // "Completed", "In Progress", "Not Started"
+    std::string ring_found;
+    std::string quest_title;
+    std::string reason;
+    std::vector<GuildQuestObjective> objectives;
+};
+
 struct CharacterEpicProfile {
     std::string character;
     std::string class_short;
@@ -232,6 +249,7 @@ struct CharacterEpicProfile {
     bool manual_override_locked = false;
     CharacterPolicyOverride policy_override;
     std::vector<AuditEntry> audit_history;
+    std::vector<GuildQuestStatus> guild_quests;
 
     CharacterEpicKey key() const {
         return {server, character, class_short, epic_variant};
@@ -313,6 +331,7 @@ struct CharacterInventorySnapshot {
     std::uint64_t observed_ms = 0;
     std::vector<ObservedItem> items;
     std::vector<std::string> quest_flags;
+    std::vector<GuildQuestStatus> guild_quests;
 };
 
 } // namespace hailstone::epic

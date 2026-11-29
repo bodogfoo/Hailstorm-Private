@@ -173,6 +173,31 @@ int EpicStatus(lua_State* L) {
         }
         lua_setfield(L, -2, "auditHistory");
 
+        lua_createtable(L, static_cast<int>(p.guild_quests.size()), 0);
+        for (std::size_t j = 0; j < p.guild_quests.size(); ++j) {
+            const auto& gs = p.guild_quests[j];
+            lua_createtable(L, 0, 6);
+            set_str(L, "guildType", gs.guild_type);
+            set_str(L, "state", gs.state);
+            set_str(L, "ringFound", gs.ring_found);
+            set_str(L, "questTitle", gs.quest_title);
+            set_str(L, "reason", gs.reason);
+            lua_createtable(L, static_cast<int>(gs.objectives.size()), 0);
+            for (std::size_t k = 0; k < gs.objectives.size(); ++k) {
+                const auto& o = gs.objectives[k];
+                lua_createtable(L, 0, 5);
+                set_str(L, "description", o.description);
+                set_str(L, "itemName", o.item_name);
+                set_int(L, "doneCount", o.done_count);
+                set_int(L, "goalCount", o.goal_count);
+                set_bool(L, "done", o.done);
+                lua_rawseti(L, -2, static_cast<lua_Integer>(k + 1));
+            }
+            lua_setfield(L, -2, "objectives");
+            lua_rawseti(L, -2, static_cast<lua_Integer>(j + 1));
+        }
+        lua_setfield(L, -2, "guildQuests");
+
         lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
     }
     lua_setfield(L, -2, "profiles");

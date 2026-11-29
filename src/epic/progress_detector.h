@@ -12,6 +12,7 @@
 #include "epic/epic_definitions.h"
 #include "epic/epic_types.h"
 #include "game/inventory.h"
+#include "game/tasks.h"
 
 namespace hailstone::epic {
 
@@ -50,7 +51,8 @@ CharacterInventorySnapshot snapshot_from_inventory(
     std::string_view group_name,
     std::string_view account,
     std::uint64_t now_ms,
-    const std::vector<std::string>& quest_flags = {});
+    const std::vector<std::string>& quest_flags = {},
+    const game::TaskState* tasks = nullptr);
 
 class ProgressDetector {
 public:

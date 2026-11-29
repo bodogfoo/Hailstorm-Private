@@ -57,6 +57,71 @@ void add_unique_ci(std::vector<std::string>& list, std::string_view val) {
     }
 }
 
+std::string to_lower_ascii(std::string_view s) {
+    std::string out(s);
+    for (char& ch : out) ch = ascii_lower(ch);
+    return out;
+}
+
+bool contains_guild_phrase(std::string_view text, std::string_view who) {
+    const std::string low = to_lower_ascii(text);
+    return low.find(who) != std::string::npos && low.find("guild") != std::string::npos;
+}
+
+GuildQuestStatus detect_one_guild_quest(std::string_view label,
+                                        std::string_view keyword,
+                                        const std::vector<ObservedItem>& items,
+                                        const game::TaskState* tasks) {
+    GuildQuestStatus st;
+    st.guild_type = std::string(label);
+    st.state = "Not Started";
+
+    // 1. Check inventory / equipped / bank for guild ring
+    for (const auto& it : items) {
+        if (contains_guild_phrase(it.item_name, keyword)) {
+            st.ring_found = it.item_name;
+            st.state = "Completed";
+            st.reason = std::format("Found '{}' in {}", it.item_name,
+                                    it.equipped ? "equipped gear" : (it.in_bank ? "bank" : "inventory"));
+            return st;
+        }
+    }
+
+    if (tasks) {
+        // 2. Check completed Alt+Q tasks
+        for (const auto& ct : tasks->completed) {
+            if (contains_guild_phrase(ct.title, keyword)) {
+                st.quest_title = ct.title;
+                st.state = "Completed";
+                st.reason = std::format("Completed Alt+Q quest '{}'", ct.title);
+                return st;
+            }
+        }
+        // 3. Check active Alt+Q tasks and extract objectives
+        for (const auto& t : tasks->tasks) {
+            if (!contains_guild_phrase(t.title, keyword)) continue;
+            st.quest_title = t.title;
+            st.state = "In Progress";
+            st.reason = std::format("Active Alt+Q quest '{}'", t.title);
+            for (const auto& [act_id, elem] : t.elements) {
+                (void)act_id;
+                if (elem.hidden) continue;
+                GuildQuestObjective obj;
+                obj.description = !elem.description.empty() ? elem.description : elem.target_name;
+                obj.item_name = !elem.item_list.empty() ? elem.item_list : elem.target_name;
+                obj.done_count = elem.done_count;
+                obj.goal_count = elem.goal_count;
+                obj.done = elem.done();
+                st.objectives.push_back(std::move(obj));
+            }
+            return st;
+        }
+    }
+
+    st.reason = "No guild ring or active Alt+Q quest found";
+    return st;
+}
+
 } // namespace
 
 CharacterInventorySnapshot snapshot_from_inventory(
@@ -67,7 +132,8 @@ CharacterInventorySnapshot snapshot_from_inventory(
     std::string_view group_name,
     std::string_view account,
     std::uint64_t now_ms,
-    const std::vector<std::string>& quest_flags) {
+    const std::vector<std::string>& quest_flags,
+    const game::TaskState* tasks) {
     CharacterInventorySnapshot snap;
     snap.server = std::string(server);
     snap.character = std::string(character);
@@ -84,6 +150,9 @@ CharacterInventorySnapshot snapshot_from_inventory(
         const bool in_bank = (type == net::kInvBank || type == net::kInvSharedBank);
         collect_item(item, equipped, in_bank, snap.items);
     }
+
+    snap.guild_quests.push_back(detect_one_guild_quest("Casters Guild", "caster", snap.items, tasks));
+    snap.guild_quests.push_back(detect_one_guild_quest("Fighters Guild", "fighter", snap.items, tasks));
     return snap;
 }
 
@@ -132,6 +201,9 @@ ReconciliationReport ProgressDetector::scan_and_reconcile(
     profile.epic_variant = def.variant_name;
     profile.total_stages = static_cast<int>(def.stages.size());
     profile.last_scan_ms = snapshot.observed_ms;
+    if (!snapshot.guild_quests.empty()) {
+        profile.guild_quests = snapshot.guild_quests;
+    }
 
     // Map previous owned quantities for reconciliation diffing
     std::map<std::string, int, std::less<>> prev_owned_by_name;

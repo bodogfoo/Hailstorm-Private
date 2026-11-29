@@ -16,6 +16,8 @@
 #include "epic/epic_types.h"
 #include "epic/loot_decision_engine.h"
 #include "epic/progress_detector.h"
+#include "game/inventory.h"
+#include "game/tasks.h"
 #include "plugin/policy.h"
 
 namespace fs = std::filesystem;
@@ -336,7 +338,42 @@ TEST_CASE("Epic UI contracts: hs.Epic* Lua adapters, capability gating, and spec
     auto content = hailstone::read_text_file(sf_path);
     REQUIRE(content.has_value());
     CHECK(content->find("Epic Quests & Loot") != std::string::npos);
+    CHECK(content->find("Guild Quests") != std::string::npos);
     CHECK(content->find("API.epic.Status") != std::string::npos);
     CHECK(content->find("API.epic.Items") != std::string::npos);
     CHECK(content->find("API.epic.Audit") != std::string::npos);
+}
+
+TEST_CASE("Guild Quests: Casters/Fighters Guild ring and Alt+Q TaskState progress detection") {
+    game::Inventory inv;
+    net::Item ring;
+    ring.id = 77001;
+    ring.name = "Casters Guild Ring";
+    ring.slot = net::ItemSlot::possessions(net::kSlotFinger1);
+    inv.put(ring.slot, ring);
+
+    game::TaskState tasks;
+    game::Task fg;
+    fg.task_id = 501;
+    fg.title = "Fighters Guild";
+    game::TaskElement el;
+    el.activity_id = 0;
+    el.hidden = false;
+    el.description = "Loot Orc Scalp";
+    el.item_list = "Orc Scalp";
+    el.done_count = 3;
+    el.goal_count = 10;
+    fg.elements[0] = el;
+    tasks.tasks.push_back(fg);
+
+    auto snap = snapshot_from_inventory(inv, "ez", "Yavaha", "WAR", "Group 1", "acc", 1000, {}, &tasks);
+    REQUIRE(snap.guild_quests.size() == 2);
+    CHECK(snap.guild_quests[0].guild_type == "Casters Guild");
+    CHECK(snap.guild_quests[0].state == "Completed");
+    CHECK(snap.guild_quests[0].ring_found == "Casters Guild Ring");
+    CHECK(snap.guild_quests[1].guild_type == "Fighters Guild");
+    CHECK(snap.guild_quests[1].state == "In Progress");
+    REQUIRE(snap.guild_quests[1].objectives.size() == 1);
+    CHECK(snap.guild_quests[1].objectives[0].done_count == 3);
+    CHECK(snap.guild_quests[1].objectives[0].goal_count == 10);
 }

@@ -66,6 +66,9 @@ local selectedScope = "all"
 local porterMode = "auto"
 local porterNpcName = "Porter"
 local hailSayText = ""
+local guildGroupFilter = "All"
+local guildShowIncompleteOnly = false
+local guildSelectedKey = ""
 local lastMsg = ""
 local lastOk = true
 local lastPorterDest = ""
@@ -1033,6 +1036,166 @@ local function drawEpicTab()
   end
 end
 
+local function guildQuestSummary(p, guildName)
+  for _, gq in ipairs(p.guildQuests or {}) do
+    if gq.guildType == guildName then return gq end
+  end
+  return nil
+end
+
+local function guildBadgeText(gq)
+  if not gq then return "Unknown", "faint" end
+  if gq.state == "Completed" then return "Completed", "good" end
+  if gq.state == "In Progress" then
+    local total = #(gq.objectives or {})
+    local done = 0
+    for _, o in ipairs(gq.objectives or {}) do
+      if o.done then done = done + 1 end
+    end
+    return total > 0 and string.format("In Progress (%d/%d)", done, total) or "In Progress", "gold"
+  end
+  return "Not Started", "muted"
+end
+
+local function drawGuildQuestsTab()
+  local s = T.scale or 1
+  if not API.epic or not API.epic.Status then
+    colored(C.danger, "Guild Quest scanner unavailable.")
+    return
+  end
+  local st = API.epic.Status() or {}
+  local profiles = st.profiles or {}
+
+  if ui.SmallButton("Scan & Reconcile All##gqScan") then
+    runEpicDo("scan_all")
+  end
+  ui.SameLine()
+  local groups = { "All" }
+  local groupSeen = {}
+  for _, p in ipairs(profiles) do
+    local g = p.groupName or ""
+    if g ~= "" and not groupSeen[g] then groupSeen[g] = true; groups[#groups + 1] = g end
+  end
+  ui.SetNextItemWidth(120 * s)
+  if ui.BeginCombo("##gqGrpFlt", "Group: " .. guildGroupFilter) then
+    for _, g in ipairs(groups) do
+      if ui.Selectable(g .. "##gqg" .. g, guildGroupFilter == g) then guildGroupFilter = g end
+    end
+    ui.EndCombo()
+  end
+  ui.SameLine()
+  local inc, incChg = ui.Checkbox("Incomplete Only##gqInc", guildShowIncompleteOnly)
+  if incChg then guildShowIncompleteOnly = inc end
+
+  if epicMsg ~= "" then
+    ui.SameLine()
+    colored(epicOk and C.good or C.danger, epicMsg)
+  end
+
+  local filtered = {}
+  local selected = nil
+  for _, p in ipairs(profiles) do
+    local cg = guildQuestSummary(p, "Casters Guild")
+    local fg = guildQuestSummary(p, "Fighters Guild")
+    local okG = (guildGroupFilter == "All" or p.groupName == guildGroupFilter)
+    local bothDone = (cg and cg.state == "Completed") and (fg and fg.state == "Completed")
+    local okInc = (not guildShowIncompleteOnly) or (not bothDone)
+    if okG and okInc then
+      filtered[#filtered + 1] = p
+    end
+    if p.storageKey == guildSelectedKey then selected = p end
+  end
+  if not selected and #filtered > 0 then
+    selected = filtered[1]
+    guildSelectedKey = selected.storageKey or ""
+  end
+
+  local tflags = ui.TableFlags.RowBg | ui.TableFlags.BordersInnerV | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp
+  if ui.BeginTable("##gqCharsTbl", 6, tflags, 0, 220 * s) then
+    ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthFixed, 115 * s)
+    ui.TableSetupColumn("Cls", ui.TableColumnFlags.WidthFixed, 40 * s)
+    ui.TableSetupColumn("Group", ui.TableColumnFlags.WidthFixed, 78 * s)
+    ui.TableSetupColumn("Casters Guild", ui.TableColumnFlags.WidthFixed, 130 * s)
+    ui.TableSetupColumn("Fighters Guild", ui.TableColumnFlags.WidthFixed, 130 * s)
+    ui.TableSetupColumn("Ring / Quest Evidence", ui.TableColumnFlags.WidthStretch, 1.0)
+    ui.TableHeadersRow()
+
+    for i, p in ipairs(filtered) do
+      local isSel = (p.storageKey == guildSelectedKey)
+      local cg = guildQuestSummary(p, "Casters Guild")
+      local fg = guildQuestSummary(p, "Fighters Guild")
+      local cgTxt, cgCol = guildBadgeText(cg)
+      local fgTxt, fgCol = guildBadgeText(fg)
+      local ev = {}
+      if cg and cg.ringFound ~= "" then ev[#ev + 1] = cg.ringFound end
+      if fg and fg.ringFound ~= "" then ev[#ev + 1] = fg.ringFound end
+      if #ev == 0 then
+        if cg and cg.questTitle ~= "" then ev[#ev + 1] = cg.questTitle end
+        if fg and fg.questTitle ~= "" then ev[#ev + 1] = fg.questTitle end
+      end
+
+      ui.TableNextRow()
+      ui.TableNextColumn()
+      if ui.Selectable((p.character or "?") .. "##gqRow" .. i, isSel, ui.SelectableFlags.SpanAllColumns) then
+        guildSelectedKey = p.storageKey or ""
+        selected = p
+      end
+      ui.TableNextColumn()
+      colored(C.text, p.classShort or "-")
+      ui.TableNextColumn()
+      colored(C.muted, (p.groupName and p.groupName ~= "") and p.groupName or "-")
+      ui.TableNextColumn()
+      colored(colorByName(cgCol), cgTxt)
+      ui.TableNextColumn()
+      colored(colorByName(fgCol), fgTxt)
+      ui.TableNextColumn()
+      colored(C.muted, #ev > 0 and table.concat(ev, ", ") or "-")
+    end
+    ui.EndTable()
+  end
+
+  if selected then
+    ui.Separator()
+    colored(C.heading or C.accent, string.format("%s (%s) — Alt+Q Quest & Ring Details",
+      selected.character or "?", selected.classShort or "?"))
+    if ui.BeginTable("##gqObjTbl", 4, tflags, 0, 0) then
+      ui.TableSetupColumn("Guild", ui.TableColumnFlags.WidthFixed, 110 * s)
+      ui.TableSetupColumn("Objective / Item Needed", ui.TableColumnFlags.WidthStretch, 1.5)
+      ui.TableSetupColumn("Progress", ui.TableColumnFlags.WidthFixed, 75 * s)
+      ui.TableSetupColumn("Status", ui.TableColumnFlags.WidthFixed, 90 * s)
+      ui.TableHeadersRow()
+
+      for _, gq in ipairs(selected.guildQuests or {}) do
+        if gq.objectives and #gq.objectives > 0 then
+          for _, o in ipairs(gq.objectives) do
+            ui.TableNextRow()
+            ui.TableNextColumn()
+            colored(C.text, gq.guildType or "-")
+            ui.TableNextColumn()
+            colored(o.done and C.muted or C.text,
+              (o.description ~= "" and o.description or o.itemName) or "-")
+            ui.TableNextColumn()
+            colored(C.text, string.format("%d / %d", o.doneCount or 0, o.goalCount or 0))
+            ui.TableNextColumn()
+            colored(o.done and C.good or C.gold, o.done and "Done" or "Needed")
+          end
+        else
+          ui.TableNextRow()
+          ui.TableNextColumn()
+          colored(C.text, gq.guildType or "-")
+          ui.TableNextColumn()
+          colored(C.muted, gq.reason or "-")
+          ui.TableNextColumn()
+          colored(C.muted, "-")
+          ui.TableNextColumn()
+          colored(gq.state == "Completed" and C.good or C.muted, gq.state or "-")
+        end
+      end
+      ui.EndTable()
+    end
+  end
+end
+
 local function drawWindow()
   if ui.BeginTabBar("##specialFunctionsMainTabs") then
     if ui.BeginTabItem("Teleport & Porter##sfTabPorter") then
@@ -1041,6 +1204,10 @@ local function drawWindow()
     end
     if ui.BeginTabItem("Epic Quests & Loot##sfTabEpic") then
       drawEpicTab()
+      ui.EndTabItem()
+    end
+    if ui.BeginTabItem("Guild Quests##sfTabGuild") then
+      drawGuildQuestsTab()
       ui.EndTabItem()
     end
     ui.EndTabBar()

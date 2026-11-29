@@ -2194,7 +2194,7 @@ void ClientApp::scan_epic_self() {
     const auto now_ms = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
     const auto snap = epic::snapshot_from_inventory(
-        conn_->inventory(), srv, conn_->character_name(), cls, grp, opts_.account, now_ms);
+        conn_->inventory(), srv, conn_->character_name(), cls, grp, opts_.account, now_ms, {}, &conn_->tasks());
     epic_manager_->scan_character(snap);
 }
 
