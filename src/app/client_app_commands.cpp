@@ -868,9 +868,13 @@ void ClientApp::tick_combat_controller() {
         return;
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
+    const bool combat_or_assist_active =
+        conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
+        last_combat_snapshot_.assist_peer_target_id != 0 ||
+        last_combat_snapshot_.assist_group_target_id != 0;
     if ((epic_walking_corpse_id_ == 0 && epic_auto_loot_opened_corpse_id_ == 0 &&
          pending_loot_retry_corpse_id_ == 0) ||
-        conn_->in_combat()) {
+        combat_or_assist_active) {
         combat_engine_->tick(last_combat_snapshot_, actions);
     }
     tick_epic_auto_loot(now_ms);
@@ -2396,7 +2400,11 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         epic_auto_loot_opened_corpse_id_ = 0;
     }
 
-    if (last_player_moved_ || conn_->in_combat()) {
+    const bool combat_or_assist_active =
+        conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
+        last_combat_snapshot_.assist_peer_target_id != 0 ||
+        last_combat_snapshot_.assist_group_target_id != 0;
+    if (last_player_moved_ || combat_or_assist_active) {
         epic_walking_corpse_id_ = 0;
         return;
     }
