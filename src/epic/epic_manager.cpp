@@ -391,7 +391,34 @@ void EpicManager::set_dry_run(bool dry_run) {
 void EpicManager::set_character_priority(std::string_view character, int priority) {
     std::lock_guard<std::mutex> lock(mu_);
     store_.mutable_policy().character_priorities[std::string(character)] = priority;
-    if (!progress_db_path().empty()) store_.save(progress_db_path());
+    save_unlocked();
+}
+
+bool EpicManager::set_character_loot_enabled(const CharacterEpicKey& key, bool enabled) {
+    std::lock_guard<std::mutex> lock(mu_);
+    ScopedDbFileLock file_lock(progress_db_path());
+    sync_from_disk_if_newer_unlocked();
+    CharacterEpicProfile* prof = store_.find_profile(key);
+    if (!prof) return false;
+    prof->policy_override.has_override = true;
+    prof->policy_override.epic_loot_enabled = enabled;
+    ++prof->last_scan_ms;
+    save_unlocked();
+    return true;
+}
+
+bool EpicManager::is_character_loot_enabled(std::string_view character) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    sync_from_disk_if_newer_unlocked();
+    const auto& pol = store_.policy();
+    if (pol.emergency_disable || !pol.epic_loot_enabled) return false;
+    for (const auto& p : store_.profiles()) {
+        if (iequals(p.character, character)) {
+            if (p.policy_override.has_override) return p.policy_override.epic_loot_enabled;
+            return true;
+        }
+    }
+    return true;
 }
 
 void EpicManager::set_reserved_item(std::string_view item_key, std::string_view character) {

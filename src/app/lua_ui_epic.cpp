@@ -150,6 +150,7 @@ int EpicStatus(lua_State* L) {
         set_str(L, "source", epic::signal_source_name(p.source));
         set_str(L, "confidence", epic::confidence_level_name(p.confidence));
         set_bool(L, "manualOverrideLocked", p.manual_override_locked);
+        set_bool(L, "lootEnabled", !p.policy_override.has_override || p.policy_override.epic_loot_enabled);
         push_str_array(L, "completedStages", p.completed_stages);
         push_str_array(L, "progressReasons", p.progress_reasons);
         push_item_records(L, "requiredItems", p.required_items);

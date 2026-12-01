@@ -767,14 +767,15 @@ local function drawEpicTab()
       end
 
       local tflags = ui.TableFlags.RowBg | ui.TableFlags.BordersInnerV | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp
-      if ui.BeginTable("##epCharsTbl", 8, tflags, 0, 210 * s) then
-        ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthFixed, 105 * s)
-        ui.TableSetupColumn("Cls", ui.TableColumnFlags.WidthFixed, 38 * s)
-        ui.TableSetupColumn("Server", ui.TableColumnFlags.WidthFixed, 85 * s)
-        ui.TableSetupColumn("Group", ui.TableColumnFlags.WidthFixed, 80 * s)
-        ui.TableSetupColumn("Variant", ui.TableColumnFlags.WidthFixed, 85 * s)
-        ui.TableSetupColumn("Stage", ui.TableColumnFlags.WidthFixed, 95 * s)
-        ui.TableSetupColumn("Prog", ui.TableColumnFlags.WidthFixed, 48 * s)
+      if ui.BeginTable("##epCharsTbl", 9, tflags, 0, 210 * s) then
+        ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthFixed, 100 * s)
+        ui.TableSetupColumn("Cls", ui.TableColumnFlags.WidthFixed, 34 * s)
+        ui.TableSetupColumn("Loot", ui.TableColumnFlags.WidthFixed, 46 * s)
+        ui.TableSetupColumn("Server", ui.TableColumnFlags.WidthFixed, 76 * s)
+        ui.TableSetupColumn("Group", ui.TableColumnFlags.WidthFixed, 68 * s)
+        ui.TableSetupColumn("Variant", ui.TableColumnFlags.WidthFixed, 78 * s)
+        ui.TableSetupColumn("Stage", ui.TableColumnFlags.WidthFixed, 85 * s)
+        ui.TableSetupColumn("Prog", ui.TableColumnFlags.WidthFixed, 44 * s)
         ui.TableSetupColumn("Status", ui.TableColumnFlags.WidthStretch, 1.0)
         ui.TableHeadersRow()
 
@@ -782,12 +783,18 @@ local function drawEpicTab()
           local isSel = (p.storageKey == epicSelectedKey)
           ui.TableNextRow()
           ui.TableNextColumn()
-          if ui.Selectable((p.character or "?") .. "##epRow" .. i, isSel, ui.SelectableFlags.SpanAllColumns) then
+          if ui.Selectable((p.character or "?") .. "##epRow" .. i, isSel) then
             epicSelectedKey = p.storageKey or ""
             selectedProfile = p
           end
           ui.TableNextColumn()
           colored(C.text, p.classShort or "-")
+          ui.TableNextColumn()
+          local lootOn = p.lootEnabled ~= false
+          if ui.SmallButton((lootOn and "ON" or "OFF") .. "##epLoot_" .. i) then
+            local ks = string.format("%s|%s|%s|%s", p.server or "", p.character or "", p.classShort or "", p.epicVariant or "")
+            runEpicDo("set_char_loot", ks, lootOn and "false" or "true")
+          end
           ui.TableNextColumn()
           colored(C.muted, p.server or "-")
           ui.TableNextColumn()
@@ -821,6 +828,12 @@ local function drawEpicTab()
         if ui.SmallButton("? Explain##epExplainChar") then
           epicHelpTargetProfile = p
           epicShowHelpPopup = true
+        end
+        ui.SameLine()
+        local selLootOn = p.lootEnabled ~= false
+        if ui.SmallButton((selLootOn and "Auto-Loot: ON" or "Auto-Loot: OFF") .. "##epSelLoot") then
+          local ks = string.format("%s|%s|%s|%s", p.server or "", p.character or "", p.classShort or "", p.epicVariant or "")
+          runEpicDo("set_char_loot", ks, selLootOn and "false" or "true")
         end
 
         if p.needsReview then

@@ -868,13 +868,7 @@ void ClientApp::tick_combat_controller() {
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
     combat_engine_->tick(last_combat_snapshot_, actions);
-    if (conn_->loot_session() && conn_->loot_session()->open && conn_->loot_session()->complete &&
-        conn_->loot_session()->corpse_id != last_evaluated_epic_corpse_id_) {
-        last_evaluated_epic_corpse_id_ = conn_->loot_session()->corpse_id;
-        evaluate_epic_loot_session();
-    } else if (!conn_->loot_session() || !conn_->loot_session()->open) {
-        last_evaluated_epic_corpse_id_ = 0;
-    }
+    tick_epic_auto_loot(now_ms);
 }
 
 bool ClientApp::handle_combat_command(std::string_view action, std::string_view arg,
@@ -2245,10 +2239,73 @@ void ClientApp::evaluate_epic_loot_session() {
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
-        if (!dec.dry_run && dec.outcome == epic::LootDecisionOutcome::LootForCharacter && !dec.requires_confirmation) {
+        if (!dec.dry_run &&
+            (dec.outcome == epic::LootDecisionOutcome::LootForCharacter ||
+             (dec.outcome == epic::LootDecisionOutcome::LootAndAssignLater && !dec.requires_confirmation))) {
             conn_->loot_item(slot, true);
             epic_manager_->mark_slot_looted(sess->corpse_id, slot, ctx.looter_character);
         }
+    }
+}
+
+void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
+    if (!epic_manager_ || !conn_ || !player_ready_ || screen_ != Screen::InGame) return;
+
+    const auto& sess = conn_->loot_session();
+    if (sess && sess->open) {
+        if (sess->complete && sess->corpse_id != last_evaluated_epic_corpse_id_) {
+            last_evaluated_epic_corpse_id_ = sess->corpse_id;
+            evaluate_epic_loot_session();
+            recently_looted_corpses_[sess->corpse_id] = now_ms;
+        } else if (sess->complete && sess->corpse_id == last_evaluated_epic_corpse_id_ &&
+                   sess->corpse_id == epic_auto_loot_opened_corpse_id_ && sess->pending_requests == 0) {
+            conn_->end_loot();
+            epic_auto_loot_opened_corpse_id_ = 0;
+            scan_epic_self();
+        }
+        return;
+    }
+
+    last_evaluated_epic_corpse_id_ = 0;
+    epic_auto_loot_opened_corpse_id_ = 0;
+
+    if (last_player_moved_ || conn_->in_combat()) return;
+    if (!epic_manager_->is_character_loot_enabled(conn_->character_name())) return;
+    if (epic_manager_->policy().dry_run) return;
+
+    for (auto it = recently_looted_corpses_.begin(); it != recently_looted_corpses_.end();) {
+        if (now_ms > it->second && (now_ms - it->second) > 60000) it = recently_looted_corpses_.erase(it);
+        else ++it;
+    }
+
+    const auto& world = conn_->world();
+    const game::Spawn* me = world.player();
+    if (!me || me->is_corpse) return;
+
+    std::uint32_t best_id = 0;
+    float best_dist = 100.0f;
+    float best_reach = 14.0f;
+    for (const auto& [sid, sp] : world.spawns) {
+        if (!sp.is_corpse || !sp.is_npc) continue;
+        if (recently_looted_corpses_.contains(sid)) continue;
+        const float dist = game::player_distance(&sp.position, &me->position, 1.2f);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best_id = sid;
+            best_reach = sp.heights.avatar_height * 1.6f + 13.5f;
+        }
+    }
+    if (best_id == 0) return;
+
+    if (best_dist <= best_reach) {
+        if (nav_) nav_->stop("Reached corpse for epic loot");
+        epic_auto_loot_opened_corpse_id_ = best_id;
+        recently_looted_corpses_[best_id] = now_ms;
+        conn_->set_target(best_id);
+        conn_->loot(best_id);
+    } else if (nav_ && (now_ms - last_epic_corpse_nav_ms_) >= 750) {
+        last_epic_corpse_nav_ms_ = now_ms;
+        nav_->go_to_spawn(best_id, 8.0f);
     }
 }
 
@@ -2351,6 +2408,14 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
         epic_manager_->set_character_priority(arg1, prio);
         out_msg = std::format("Set priority for {} to {}.", arg1, prio);
         return true;
+    }
+    if (act == "set_char_loot") {
+        const auto k = parse_key(arg1);
+        const bool on = (arg2 == "true" || arg2 == "1" || lower_sv(arg2) == "on");
+        const bool ok = epic_manager_->set_character_loot_enabled(k, on);
+        out_msg = ok ? std::format("{} auto-loot {}.", k.character, on ? "ENABLED" : "DISABLED")
+                     : "Character profile not found.";
+        return ok;
     }
     if (act == "reserve_item") {
         epic_manager_->set_reserved_item(arg1, arg2);

@@ -1265,7 +1265,11 @@ private:
     std::unique_ptr<combat::SpellLineupStore> lineup_store_;
     std::unique_ptr<epic::EpicManager> epic_manager_;
     std::uint32_t last_evaluated_epic_corpse_id_ = 0;
+    std::uint64_t last_epic_corpse_nav_ms_ = 0;
+    std::uint32_t epic_auto_loot_opened_corpse_id_ = 0;
+    std::unordered_map<std::uint32_t, std::uint64_t> recently_looted_corpses_;
     void scan_epic_self();
+    void tick_epic_auto_loot(std::uint64_t now_ms);
     bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,
                                std::string_view arg3, std::string& out_msg);
     void apply_local_lineup_scenario(combat::LineupScenario scenario);

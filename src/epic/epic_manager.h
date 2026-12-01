@@ -65,6 +65,8 @@ public:
     void set_emergency_disable(bool disabled);
     void set_dry_run(bool dry_run);
     void set_character_priority(std::string_view character, int priority);
+    bool set_character_loot_enabled(const CharacterEpicKey& key, bool enabled);
+    bool is_character_loot_enabled(std::string_view character) const;
     void set_reserved_item(std::string_view item_key, std::string_view character);
     void clear_reserved_item(std::string_view item_key);
 
