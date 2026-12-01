@@ -166,6 +166,7 @@ public:
     bool overlay() const override { return overlay_; }
 
     const nav::PathFollower& follower() const { return follower_; }
+    bool has_goal() const { return goal_.kind != GoalKind::None; }
     const nav::ZoneNav* zone_nav() const { return zone_.get(); }
     // Starts the mesh's build now if it has not started (the overlay, tests).
     void build_now() { ensure_zone(); }
