@@ -1321,7 +1321,12 @@ void ClientApp::update_connection() {
         break;
     }
     if (auto z = conn_->take_zone_to_load()) load_zone(*z);
-    while (auto c = conn_->poll_chat()) game_view_.chat.add(chat_channel(c->kind), c->text, c->rgb, c->color, c->peer);
+    while (auto c = conn_->poll_chat()) {
+        if (c->text.find("You are too far away to loot that corpse") != std::string::npos) {
+            on_too_far_to_loot();
+        }
+        game_view_.chat.add(chat_channel(c->kind), c->text, c->rgb, c->color, c->peer);
+    }
     // Hailstone: the chat history every few minutes too (a crash keeps most of it).
     if (screen_ == Screen::InGame && Clock::now() - chat_saved_ > std::chrono::minutes(3)) {
         chat_saved_ = Clock::now();

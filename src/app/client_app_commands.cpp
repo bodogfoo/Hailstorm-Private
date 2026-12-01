@@ -864,6 +864,7 @@ void ClientApp::tick_combat_controller() {
     // The snapshot is still built when another engine owns the character so the
     // combat window keeps showing what the client sees; only the tick is gated.
     if (combat_selection_ && !combat_gate_.allow_native()) {
+        tick_loot_distance_retry(now_ms);
         return;
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
@@ -2250,11 +2251,101 @@ void ClientApp::evaluate_epic_loot_session() {
     }
 }
 
+void ClientApp::on_too_far_to_loot() {
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame) return;
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+    const auto& world = conn_->world();
+    const game::Spawn* me = world.player();
+    if (!me || me->is_corpse) return;
+
+    std::uint32_t cid = 0;
+    if (epic_auto_loot_opened_corpse_id_ != 0) {
+        if (auto it = world.spawns.find(epic_auto_loot_opened_corpse_id_);
+            it != world.spawns.end() && it->second.is_corpse) {
+            cid = epic_auto_loot_opened_corpse_id_;
+        }
+    }
+    if (cid == 0 && world.target_id != 0) {
+        if (auto it = world.spawns.find(world.target_id);
+            it != world.spawns.end() && it->second.is_corpse) {
+            cid = world.target_id;
+        }
+    }
+    if (cid == 0) {
+        float best_dist = 250.0f;
+        for (const auto& [sid, sp] : world.spawns) {
+            if (!sp.is_corpse) continue;
+            const float dist = game::player_distance(&sp.position, &me->position, 1.2f);
+            if (dist < best_dist) {
+                best_dist = dist;
+                cid = sid;
+            }
+        }
+    }
+    if (cid == 0) return;
+
+    recently_looted_corpses_.erase(cid);
+    if (last_evaluated_epic_corpse_id_ == cid) last_evaluated_epic_corpse_id_ = 0;
+    pending_loot_retry_corpse_id_ = cid;
+    pending_loot_retry_until_ms_ = now_ms + 15000;
+    epic_walking_corpse_id_ = cid;
+    last_loot_retry_nav_ms_ = now_ms;
+    if (nav_) nav_->go_to_spawn(cid, 2.0f);
+}
+
+bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
+    if (pending_loot_retry_corpse_id_ == 0) return false;
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame) {
+        pending_loot_retry_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        return false;
+    }
+    if (const auto& sess = conn_->loot_session(); sess && sess->open) {
+        pending_loot_retry_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        return false;
+    }
+    if (last_player_moved_ || now_ms > pending_loot_retry_until_ms_) {
+        pending_loot_retry_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        return false;
+    }
+    const auto& world = conn_->world();
+    const game::Spawn* me = world.player();
+    const auto it = world.spawns.find(pending_loot_retry_corpse_id_);
+    if (!me || me->is_corpse || it == world.spawns.end() || !it->second.is_corpse) {
+        pending_loot_retry_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        return false;
+    }
+
+    const float dist = game::player_distance(&it->second.position, &me->position, 1.2f);
+    if (dist <= 5.0f) {
+        const std::uint32_t cid = pending_loot_retry_corpse_id_;
+        pending_loot_retry_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        if (nav_) nav_->stop("Reached corpse to loot");
+        last_epic_loot_attempt_ms_ = now_ms;
+        conn_->set_target(cid);
+        conn_->loot(cid);
+        return false;
+    }
+
+    epic_walking_corpse_id_ = pending_loot_retry_corpse_id_;
+    if (nav_ && (now_ms - last_loot_retry_nav_ms_) >= 500) {
+        last_loot_retry_nav_ms_ = now_ms;
+        nav_->go_to_spawn(pending_loot_retry_corpse_id_, 2.0f);
+    }
+    return true;
+}
+
 void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     if (!epic_manager_ || !conn_ || !player_ready_ || screen_ != Screen::InGame) return;
 
     const auto& sess = conn_->loot_session();
     if (sess && sess->open) {
+        pending_loot_retry_corpse_id_ = 0;
         if (sess->complete && sess->corpse_id != last_evaluated_epic_corpse_id_) {
             last_evaluated_epic_corpse_id_ = sess->corpse_id;
             evaluate_epic_loot_session();
@@ -2267,6 +2358,8 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         }
         return;
     }
+
+    if (tick_loot_distance_retry(now_ms)) return;
 
     last_evaluated_epic_corpse_id_ = 0;
     epic_auto_loot_opened_corpse_id_ = 0;
@@ -2299,7 +2392,6 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
 
     std::uint32_t best_id = 0;
     float best_dist = 250.0f;
-    float best_reach = 12.0f;
     for (const auto& [sid, sp] : world.spawns) {
         if (!sp.is_corpse || !sp.is_npc) continue;
         if (recently_looted_corpses_.contains(sid)) continue;
@@ -2307,7 +2399,6 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         if (dist < best_dist) {
             best_dist = dist;
             best_id = sid;
-            best_reach = sp.heights.avatar_height * 1.6f + 12.0f;
         }
     }
     if (best_id == 0) {
@@ -2315,18 +2406,20 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         return;
     }
 
-    if (best_dist <= best_reach) {
+    if (best_dist <= 5.0f) {
         epic_walking_corpse_id_ = 0;
         if (nav_) nav_->stop("Reached corpse for epic loot");
-        epic_auto_loot_opened_corpse_id_ = best_id;
-        recently_looted_corpses_[best_id] = now_ms;
-        conn_->set_target(best_id);
-        conn_->loot(best_id);
+        if ((now_ms - last_epic_loot_attempt_ms_) >= 1500) {
+            last_epic_loot_attempt_ms_ = now_ms;
+            epic_auto_loot_opened_corpse_id_ = best_id;
+            conn_->set_target(best_id);
+            conn_->loot(best_id);
+        }
     } else if (nav_) {
         epic_walking_corpse_id_ = best_id;
         if ((now_ms - last_epic_corpse_nav_ms_) >= 600) {
             last_epic_corpse_nav_ms_ = now_ms;
-            nav_->go_to_spawn(best_id, 6.0f);
+            nav_->go_to_spawn(best_id, 2.0f);
         }
     }
 }
