@@ -1267,6 +1267,8 @@ private:
     std::uint32_t last_evaluated_epic_corpse_id_ = 0;
     std::uint64_t last_epic_corpse_nav_ms_ = 0;
     std::uint32_t epic_auto_loot_opened_corpse_id_ = 0;
+    std::uint32_t epic_walking_corpse_id_ = 0;
+    std::uint64_t force_epic_corpse_check_until_ms_ = 0;
     std::unordered_map<std::uint32_t, std::uint64_t> recently_looted_corpses_;
     void scan_epic_self();
     void tick_epic_auto_loot(std::uint64_t now_ms);

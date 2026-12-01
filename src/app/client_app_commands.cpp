@@ -867,7 +867,9 @@ void ClientApp::tick_combat_controller() {
         return;
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
-    combat_engine_->tick(last_combat_snapshot_, actions);
+    if (epic_walking_corpse_id_ == 0 || conn_->in_combat()) {
+        combat_engine_->tick(last_combat_snapshot_, actions);
+    }
     tick_epic_auto_loot(now_ms);
 }
 
@@ -2269,9 +2271,19 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     last_evaluated_epic_corpse_id_ = 0;
     epic_auto_loot_opened_corpse_id_ = 0;
 
-    if (last_player_moved_ || conn_->in_combat()) return;
-    if (!epic_manager_->is_character_loot_enabled(conn_->character_name())) return;
-    if (epic_manager_->policy().dry_run) return;
+    if (last_player_moved_ || conn_->in_combat()) {
+        epic_walking_corpse_id_ = 0;
+        return;
+    }
+    const bool forced = (now_ms < force_epic_corpse_check_until_ms_);
+    if (!forced && !epic_manager_->is_character_loot_enabled(conn_->character_name())) {
+        epic_walking_corpse_id_ = 0;
+        return;
+    }
+    if (epic_manager_->policy().dry_run) {
+        epic_walking_corpse_id_ = 0;
+        return;
+    }
 
     for (auto it = recently_looted_corpses_.begin(); it != recently_looted_corpses_.end();) {
         if (now_ms > it->second && (now_ms - it->second) > 60000) it = recently_looted_corpses_.erase(it);
@@ -2280,11 +2292,14 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
 
     const auto& world = conn_->world();
     const game::Spawn* me = world.player();
-    if (!me || me->is_corpse) return;
+    if (!me || me->is_corpse) {
+        epic_walking_corpse_id_ = 0;
+        return;
+    }
 
     std::uint32_t best_id = 0;
-    float best_dist = 100.0f;
-    float best_reach = 14.0f;
+    float best_dist = 250.0f;
+    float best_reach = 12.0f;
     for (const auto& [sid, sp] : world.spawns) {
         if (!sp.is_corpse || !sp.is_npc) continue;
         if (recently_looted_corpses_.contains(sid)) continue;
@@ -2292,20 +2307,27 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         if (dist < best_dist) {
             best_dist = dist;
             best_id = sid;
-            best_reach = sp.heights.avatar_height * 1.6f + 13.5f;
+            best_reach = sp.heights.avatar_height * 1.6f + 12.0f;
         }
     }
-    if (best_id == 0) return;
+    if (best_id == 0) {
+        epic_walking_corpse_id_ = 0;
+        return;
+    }
 
     if (best_dist <= best_reach) {
+        epic_walking_corpse_id_ = 0;
         if (nav_) nav_->stop("Reached corpse for epic loot");
         epic_auto_loot_opened_corpse_id_ = best_id;
         recently_looted_corpses_[best_id] = now_ms;
         conn_->set_target(best_id);
         conn_->loot(best_id);
-    } else if (nav_ && (now_ms - last_epic_corpse_nav_ms_) >= 750) {
-        last_epic_corpse_nav_ms_ = now_ms;
-        nav_->go_to_spawn(best_id, 8.0f);
+    } else if (nav_) {
+        epic_walking_corpse_id_ = best_id;
+        if ((now_ms - last_epic_corpse_nav_ms_) >= 600) {
+            last_epic_corpse_nav_ms_ = now_ms;
+            nav_->go_to_spawn(best_id, 6.0f);
+        }
     }
 }
 
@@ -2366,6 +2388,18 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
             bus_.send_command(std::move(pkt));
         }
         out_msg = "Triggered epic inventory scan across connected sessions.";
+        return true;
+    }
+    if (act == "check_corpses" || act == "check_corpses_all") {
+        recently_looted_corpses_.clear();
+        force_epic_corpse_check_until_ms_ = now_ms + 15000;
+        if (act == "check_corpses_all" && bus_.connected()) {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::AllExceptSelf;
+            pkt.command = "/epic check_corpses";
+            bus_.send_command(std::move(pkt));
+        }
+        out_msg = "All connected characters checking nearby corpses (moving to range & looting)...";
         return true;
     }
     if (act == "emergency_disable") {

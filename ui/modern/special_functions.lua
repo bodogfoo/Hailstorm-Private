@@ -659,6 +659,13 @@ local function drawEpicTab()
     runEpicDo("scan_all")
   end
   ui.SameLine()
+  if ui.SmallButton("Check Nearby Corpses (All)##epCheckCorpses") then
+    runEpicDo("check_corpses_all")
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Tell all connected characters to move to the nearest NPC corpse, open loot, and loot needed items")
+  end
+  ui.SameLine()
   if ui.SmallButton("Backup DB##epBackup") then
     runEpicDo("backup")
   end
