@@ -3,6 +3,7 @@
 
 local API = hs.UI
 local hud = dofile("lib/hud.lua")
+local sfPanel = dofile("lib/special_functions_panel.lua")
 local T = hud.T
 local C = T.color
 
@@ -517,11 +518,6 @@ local function drawClientsTab(s, h)
   if ui.SmallButton("TP Here (Safe)") then runCommander("tp_here", cmdScope, "") end
   if ui.IsItemHovered() then ui.SetTooltip("Uses only existing server-authorized safe teleport commands (never forges position packets)") end
   ui.SameLine()
-  if ui.SmallButton("Open RGMercs") then API.windows.Show("RGMercsWnd", true) end
-  ui.SameLine()
-  if ui.SmallButton("Special Functions") then API.windows.Show("SpecialFunctionsWnd", true) end
-  if ui.IsItemHovered() then ui.SetTooltip("Open Special Functions (Teleport zone dropdown & PORTER (ALL))") end
-  ui.SameLine()
   if ui.SmallButton("Spell Lineups") then API.windows.Show("SpellLineupsWnd", true) end
   if ui.IsItemHovered() then ui.SetTooltip("Open Spell Lineups (Combat, Regular Combat, Boss Mode)") end
 
@@ -757,6 +753,10 @@ local function drawWindow(x, y, w, h, s)
     end
     if ui.BeginTabItem("Transitions & Log") then
       drawLogTab(st, s)
+      ui.EndTabItem()
+    end
+    if ui.BeginTabItem("Special Functions") then
+      sfPanel.draw()
       ui.EndTabItem()
     end
     ui.EndTabBar()

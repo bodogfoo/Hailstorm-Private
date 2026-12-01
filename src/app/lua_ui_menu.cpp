@@ -297,7 +297,6 @@ void CascadeMenu::load_text(std::string_view file, std::uint32_t expansions, std
     where = top.insert(where, {1, icon, "Web Browser", kMenuWebBrowser, -1});
     where = top.insert(where, {1, icon, "Lua Scripts", kMenuScripts, -1});
     where = top.insert(where, {1, icon, "Special Functions", kMenuSpecialFunctions, -1});
-    where = top.insert(where, {1, icon, "RGMercs", kMenuRGMercs, -1});
     top.insert(where, {1, icon, "Combat Controller", kMenuCombat, -1});
     plugin_menu_ = -1;
     apply_plugin_entries();

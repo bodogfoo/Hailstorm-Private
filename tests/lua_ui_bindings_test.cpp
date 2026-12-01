@@ -107,7 +107,7 @@ TEST_CASE("EQ menu: only the rows this client runs") {
     app::CascadeMenu menu;
     menu.load_text(text, 0xffffffffu, 0, offered);
     CHECK(menu.row_texts(0) == std::vector<std::string>{"Actions >", "Alerts >", "Character >", "Quests >", "-", "Mail",
-                                                        "Mercenaries", "-", "Options", "Combat Controller", "RGMercs",
+                                                        "Mercenaries", "-", "Options", "Combat Controller",
                                                         "Special Functions", "Lua Scripts", "Web Browser",
                                                         "Report a Bug", "Camp & Quit"});
     CHECK(menu.row_texts(1) == std::vector<std::string>{"Actions", "Alarm"});
@@ -120,7 +120,7 @@ TEST_CASE("EQ menu: only the rows this client runs") {
     app::CascadeMenu pad;
     pad.load_text(text, 0xffffffffu, 0, offered);
     CHECK(pad.row_texts(0) == std::vector<std::string>{"Actions >", "Alerts >", "Quests >", "-", "Mail", "Mercenaries", "-",
-                                                       "Options", "Combat Controller", "RGMercs", "Special Functions",
+                                                       "Options", "Combat Controller", "Special Functions",
                                                        "Lua Scripts", "Web Browser", "Report a Bug",
                                                        "Camp & Quit"});
     // Hailstone's Lua Scripts row returns its own number (the Scripts window).
@@ -137,7 +137,7 @@ TEST_CASE("EQ menu: only the rows this client runs") {
     pad.set_plugin_entries({"Ext Window", "Ext Two"});
     auto top = pad.row_texts(0);
     CHECK(top == std::vector<std::string>{"Actions >", "Alerts >", "Quests >", "-", "Mail", "Mercenaries", "-", "Options",
-                                          "Plugins >", "Combat Controller", "RGMercs", "Special Functions", "Lua Scripts",
+                                          "Plugins >", "Combat Controller", "Special Functions", "Lua Scripts",
                                           "Web Browser", "Report a Bug", "Camp & Quit"});
     REQUIRE(pad.menu_count() == menus + 1);
     CHECK(pad.row_texts(menus) == std::vector<std::string>{"Ext Window", "Ext Two"});
@@ -150,7 +150,7 @@ TEST_CASE("EQ menu: only the rows this client runs") {
     pad.set_plugin_entries({});
     CHECK(pad.menu_count() == menus);
     CHECK(pad.row_texts(0) == std::vector<std::string>{"Actions >", "Alerts >", "Quests >", "-", "Mail", "Mercenaries", "-",
-                                                       "Options", "Combat Controller", "RGMercs", "Special Functions",
+                                                       "Options", "Combat Controller", "Special Functions",
                                                        "Lua Scripts", "Web Browser", "Report a Bug",
                                                        "Camp & Quit"});
 
@@ -215,7 +215,7 @@ TEST_CASE("EQ menu: Hailstone's layout") {
     CHECK(menu.row_texts(0) == std::vector<std::string>{"Actions >", "Character >", "Hotkeys >", "Inventory >",
                                                         "Navigation >", "Players >", "Quests >", "Real Estate >", "-",
                                                         "Claims", "Combat Controller", "Lua Scripts", "Mail", "Marketplace",
-                                                        "Options", "RGMercs", "Special Functions", "Web Browser", "-",
+                                                        "Options", "Special Functions", "Web Browser", "-",
                                                         "Help", "Report a Bug", "Camp & Quit"});
     // (the Advanced Inventory, added after Inventory, first)
     CHECK(menu.row_texts(2) == std::vector<std::string>{"Advanced Inventory", "Bandolier", "Barter Search",
@@ -269,7 +269,7 @@ TEST_CASE("EQ menu: Hailstone's layout over the game folder's file, a server's f
     game.rescan();
     menu.reload();
     menu.load(game, 0xffffffffu, 1);
-    CHECK(menu.row_texts(0) == std::vector<std::string>{"Server Mail", "Combat Controller", "RGMercs", "Special Functions",
+    CHECK(menu.row_texts(0) == std::vector<std::string>{"Server Mail", "Combat Controller", "Special Functions",
                                                        "Lua Scripts", "Web Browser", "Report a Bug", "Camp & Quit"});
 }
 

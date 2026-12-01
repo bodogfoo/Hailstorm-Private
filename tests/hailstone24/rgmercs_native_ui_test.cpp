@@ -418,7 +418,7 @@ TEST_CASE("hs.RGMercs* & hs.Commander* Lua adapters, capability gating, CascadeM
                      "for _, z in ipairs(zs) do if z.shortName == 'poknowledge' then ok = true break end end "
                      "return tostring(#zs > 100 and ok)") == "true");
 
-    // CascadeMenu: "RGMercs" and "Special Functions" are present in Hailstone's top menu.
+    // CascadeMenu: "Special Functions" is present in Hailstone's top menu (RGMercs removed).
     auto with_rgmercs = [](std::string_view screen) {
         return screen == "RGMercsWnd" || screen == "SpecialFunctionsWnd" || screen == "OptionsWindow";
     };
@@ -426,7 +426,7 @@ TEST_CASE("hs.RGMercs* & hs.Commander* Lua adapters, capability gating, CascadeM
     menu.load_text(app::CascadeMenu::hailstone_layout(), 0xffffffffu, 1,
                    [&](int c) { return app::menu_command_offered(c, with_rgmercs); });
     const auto top = menu.row_texts(0);
-    CHECK(std::find(top.begin(), top.end(), "RGMercs") != top.end());
+    CHECK(std::find(top.begin(), top.end(), "RGMercs") == top.end());
     CHECK(std::find(top.begin(), top.end(), "Special Functions") != top.end());
 
     // Validate ui/modern/rgmercs.lua, combat.lua, special_functions.lua, and scripts.lua compile cleanly.
@@ -448,7 +448,7 @@ TEST_CASE("hs.RGMercs* & hs.Commander* Lua adapters, capability gating, CascadeM
     const std::string combat_src = read_file_bytes(fs::path(HAILSTONE_SOURCE_DIR) / "ui/modern/combat.lua");
     CHECK(combat_src.find("Players / Clients") != std::string::npos);
     CHECK(combat_src.find("API.commander") != std::string::npos);
-    CHECK(combat_src.find("SpecialFunctionsWnd") != std::string::npos);
+    CHECK(combat_src.find("Special Functions") != std::string::npos);
 
     const std::string sf_src = read_file_bytes(fs::path(HAILSTONE_SOURCE_DIR) / "ui/modern/special_functions.lua");
     CHECK(sf_src.find("SpecialFunctionsWnd") != std::string::npos);
