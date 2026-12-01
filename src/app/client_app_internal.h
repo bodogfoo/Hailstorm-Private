@@ -1274,8 +1274,10 @@ private:
     std::uint64_t last_epic_loot_attempt_ms_ = 0;
     std::uint64_t force_epic_corpse_check_until_ms_ = 0;
     std::unordered_map<std::uint32_t, std::uint64_t> recently_looted_corpses_;
+    std::unordered_map<std::uint32_t, std::uint64_t> corpse_busy_until_ms_;
     void scan_epic_self();
     void on_too_far_to_loot();
+    void on_corpse_busy();
     bool tick_loot_distance_retry(std::uint64_t now_ms);
     void tick_epic_auto_loot(std::uint64_t now_ms);
     bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,

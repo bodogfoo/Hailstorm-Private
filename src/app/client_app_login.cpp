@@ -1324,6 +1324,8 @@ void ClientApp::update_connection() {
     while (auto c = conn_->poll_chat()) {
         if (c->text.find("You are too far away to loot that corpse") != std::string::npos) {
             on_too_far_to_loot();
+        } else if (c->text.find("Someone is already looting that corpse") != std::string::npos) {
+            on_corpse_busy();
         }
         game_view_.chat.add(chat_channel(c->kind), c->text, c->rgb, c->color, c->peer);
     }

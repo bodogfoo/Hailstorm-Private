@@ -952,6 +952,7 @@ void GameConnection::loot(std::uint32_t corpse_id) {
     loot_all_active_ = false;
     loot_all_deferred_ = false;
     loot_close_on_complete_ = false;
+    send_position(true);
     send_zone(encode_loot_request(corpse_id));
 }
 
