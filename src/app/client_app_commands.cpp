@@ -699,7 +699,11 @@ void ClientApp::enforce_combat_engine_ownership(std::uint64_t now_ms) {
 // it owns the character -- reloading it under the native engine is what used to
 // bring the add-on back after the gate had paused it.
 bool ClientApp::handle_engine_command(std::string_view action, std::string_view arg, std::string& out_msg) {
-    const bool native_owns = combat_selection_ && combat::native_may_issue_actions(*combat_selection_);
+    if (!combat_selection_ || !player_ready_ || screen_ != Screen::InGame) {
+        out_msg = "not in game yet; skipped";
+        return true;
+    }
+    const bool native_owns = combat::native_may_issue_actions(*combat_selection_);
     const std::string local_char = conn_ ? conn_->character_name() : std::string();
 
     if (action == "assist") {

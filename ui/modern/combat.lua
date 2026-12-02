@@ -506,7 +506,7 @@ local function drawClientsTab(s, h)
   -- Group action buttons row 2
   if ui.SmallButton("Reload Spells") then runCommander("reload_spells", cmdScope, "") end
   ui.SameLine()
-  if ui.SmallButton("Reload All RGMercs") then runCommander("reload_all", "all", "") end
+  if ui.SmallButton("Reload All Combat") then runCommander("reload_all", "all", "") end
   ui.SameLine()
   if ui.SmallButton("Camp") then runCommander("camp", cmdScope, "") end
   ui.SameLine()
