@@ -27,7 +27,11 @@
 #include "game/chat_windows.h"
 #include "game/companion_call.h"
 #include "game/hotbuttons.h"
+#include "game/item_compare.h"
+#include "game/item_moves.h"
+#include "game/mechanics/character.h"
 #include "game/option_commands.h"
+#include "game/server_ext.h"
 #include "game/slash_commands.h"
 #include "game/xtarget.h"
 #include "mq/rgmercs_bridge.h"
@@ -2249,12 +2253,53 @@ void ClientApp::evaluate_epic_loot_session() {
         }
     }
 
+    game::CompareOptions cmp_opts;
+    cmp_opts.class_mask = conn_->player_class_mask();
+    cmp_opts.can_use_all = conn_->server_ext().can_use_all_items(*conn_);
+    const auto& profile = conn_->profile();
+    cmp_opts.dual_wield = profile && profile->skills.size() > 22 && profile->skills[22] > 0;
+    cmp_opts.slots_available = 0;
+    for (int s = 0; s < 23; ++s) {
+        if (game::inv_slot_available(s, profile ? profile->inventory_slot_mask : 0xffffffffu,
+                                     profile ? profile->expansions : 0, 32)) {
+            cmp_opts.slots_available |= 1u << s;
+        }
+    }
+    game::mechanics::CharacterSheet cmp_scratch;
+    const game::mechanics::Character* me_char = stats_ui_ ? stats_ui_->character() : nullptr;
+
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
-        if (!dec.dry_run &&
+        bool should_loot = !dec.dry_run &&
             (dec.outcome == epic::LootDecisionOutcome::LootForCharacter ||
-             (dec.outcome == epic::LootDecisionOutcome::LootAndAssignLater && !dec.requires_confirmation))) {
+             (dec.outcome == epic::LootDecisionOutcome::LootAndAssignLater && !dec.requires_confirmation));
+        if (!should_loot && !epic_manager_->policy().dry_run) {
+            const bool lore_owned = item.is_lore() && std::any_of(
+                conn_->inventory().items().begin(), conn_->inventory().items().end(),
+                [&](const auto& kv) { return kv.second.id == item.id; });
+            if (!lore_owned) {
+                if (epic::is_gem_or_diamond(item)) {
+                    should_loot = true;
+                    log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot gem/diamond\"",
+                              ctx.looter_character, ctx.looter_class, item.id, item.name);
+                } else if (item.equip_slots != 0 && me_char != nullptr) {
+                    if (auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
+                        cmp && cmp->usable && !cmp->slots.empty()) {
+                        const auto& best = cmp->slots.front();
+                        if (best.verdict == game::Verdict::Upgrade ||
+                            (best.verdict == game::Verdict::Mixed && best.score > 0.0)) {
+                            should_loot = true;
+                            log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" "
+                                      "decision=\"Loot gear upgrade\" slot={} score={:.1f}",
+                                      ctx.looter_character, ctx.looter_class, item.id, item.name,
+                                      best.slot, best.score);
+                        }
+                    }
+                }
+            }
+        }
+        if (should_loot) {
             conn_->loot_item(slot, true);
             epic_manager_->mark_slot_looted(sess->corpse_id, slot, ctx.looter_character);
         }

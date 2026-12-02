@@ -33,6 +33,9 @@ struct LootCandidate {
 
 LootCandidate candidate_from_net_item(std::uint32_t corpse_id, std::int16_t corpse_slot, const net::Item& item);
 
+// True for non-equippable, non-container common diamonds and gems.
+bool is_gem_or_diamond(const net::Item& item);
+
 struct PeerAvailability {
     std::string server;
     std::string character;

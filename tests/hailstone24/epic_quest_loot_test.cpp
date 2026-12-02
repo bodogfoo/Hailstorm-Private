@@ -451,3 +451,31 @@ TEST_CASE("Epic: character needing Pages 1-10 or Epic 1.5 Book loots them and ig
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("Epic: is_gem_or_diamond matches diamonds and gems but not equippable gear") {
+    net::Item diamond;
+    diamond.name = "Diamond";
+    diamond.no_rent = 255;
+    CHECK(is_gem_or_diamond(diamond));
+
+    net::Item blue_diamond;
+    blue_diamond.name = "Blue Diamond";
+    blue_diamond.no_rent = 255;
+    CHECK(is_gem_or_diamond(blue_diamond));
+
+    net::Item black_stone;
+    black_stone.name = "A Black Stone";
+    black_stone.no_rent = 255;
+    CHECK(is_gem_or_diamond(black_stone));
+
+    net::Item jacinth;
+    jacinth.name = "Jacinth";
+    jacinth.no_rent = 255;
+    CHECK(is_gem_or_diamond(jacinth));
+
+    net::Item stud;
+    stud.name = "Swirling Fire Diamond Stud";
+    stud.no_rent = 255;
+    stud.equip_slots = (1u << 1); // ear slot -> gear, not a gem
+    CHECK_FALSE(is_gem_or_diamond(stud));
+}

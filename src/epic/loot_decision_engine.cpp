@@ -96,6 +96,27 @@ LootCandidate candidate_from_net_item(std::uint32_t corpse_id, std::int16_t corp
     return c;
 }
 
+bool is_gem_or_diamond(const net::Item& item) {
+    if (item.equip_slots != 0 || item.bag_slots != 0 || item.item_class != 0 || item.no_rent == 0) {
+        return false;
+    }
+    std::string low(item.name);
+    for (char& ch : low) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    static constexpr const char* kGemKeywords[] = {
+        "diamond",  "ruby",       "sapphire",   "emerald",  "opal",      "jacinth",
+        "peridot",  "pearl",      "amber",      "bloodstone", "carnelian", "jasper",
+        "lapis lazuli", "malachite", "onyx",    "turquoise", "topaz",    "jade",
+        "agate",    "quartz",     "hematite",   "garnet",   "amethyst",  "aquamarine",
+        "nephrite", "black stone", "crushed ",  " gem",
+    };
+    for (const char* kw : kGemKeywords) {
+        if (low.find(kw) != std::string::npos) return true;
+    }
+    return false;
+}
+
 LootDecision LootDecisionEngine::evaluate(const LootCandidate& item,
                                           const LootEvaluationContext& ctx,
                                           const std::vector<CharacterEpicProfile>& profiles,
