@@ -55,8 +55,30 @@ local function drawWindow(x, y, w, h, s)
   -- the zone's name, on the world (no panel or drop shadow): light text with a dark shadow on every palette
   local zone = API.map.ZoneName() or ""
   if zone ~= "" then
-    local name = T.Fit(zone, w - 24 * s, T.font.small)
-    T.Text(cx, y + 4 * s, name, C.barText, T.font.small, "center", nil, C.barShadow)
+    local name = T.Fit(zone, w - 76 * s, T.font.small)
+    T.Text(cx - 24 * s, y + 4 * s, name, C.barText, T.font.small, "center", nil, C.barShadow)
+  end
+  -- Quick green switch button to Yavaha in the top-right corner of the HUD.
+  local bx0, by0, bx1, by1 = x + w - 64 * s, y + 2 * s, x + w - 2 * s, y + 22 * s
+  local yClicked = T.Hit("##switchYavahaHud", bx0, by0, bx1, by1)
+  local yHov = ui.IsItemHovered()
+  ui.DrawRectFilled(bx0, by0, bx1, by1, C.good[1] * (yHov and 0.85 or 0.65),
+                    C.good[2] * (yHov and 0.85 or 0.65), C.good[3] * (yHov and 0.85 or 0.65), 0.92, 4 * s)
+  ui.DrawRect(bx0, by0, bx1, by1, C.good[1], C.good[2], C.good[3], 1.0, 4 * s, 1.0)
+  T.Text((bx0 + bx1) * 0.5, by0 + 3 * s, "Yavaha", C.text, T.font.small, "center")
+  if yHov then ui.SetTooltip("Switch live view to Yavaha") end
+  if yClicked and API.commander and API.commander.Do then
+    local target = "mq-group1-02"
+    if API.commander.Status then
+      local cst = API.commander.Status()
+      for _, p in ipairs((cst and cst.peers) or {}) do
+        if string.lower(p.characterName or "") == "yavaha" and p.sessionId and p.sessionId ~= "" then
+          target = p.sessionId
+          break
+        end
+      end
+    end
+    API.commander.Do("switch_tab", target, "")
   end
   -- a light backdrop under the map: the chat window's panel (T.Panel at its resting 0.7) as a disc
   local r0, g0, b0, a0 = T.rgba(C.shadow, 0.8 * 0.7)

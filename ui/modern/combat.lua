@@ -688,6 +688,24 @@ local function drawWindow(x, y, w, h, s)
     st.classShort ~= "" and st.classShort or "?",
     st.zoneShort ~= "" and st.zoneShort or "Offline",
     st.role ~= "" and st.role or "Default"))
+  ui.SameLine()
+  ui.PushStyleColor(ui.Col.Button, C.good[1] * 0.65, C.good[2] * 0.65, C.good[3] * 0.65, 0.90)
+  ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1] * 0.85, C.good[2] * 0.85, C.good[3] * 0.85, 1.0)
+  ui.PushStyleColor(ui.Col.ButtonActive, C.good[1], C.good[2], C.good[3], 1.0)
+  if ui.Button("Switch to Yavaha##combatYavaha", 122 * s, 22 * s) then
+    local target = "mq-group1-02"
+    if API.commander and API.commander.Status then
+      local cst = API.commander.Status()
+      for _, p in ipairs((cst and cst.peers) or {}) do
+        if string.lower(p.characterName or "") == "yavaha" and p.sessionId and p.sessionId ~= "" then
+          target = p.sessionId
+          break
+        end
+      end
+    end
+    runCommander("switch_tab", target, "")
+  end
+  ui.PopStyleColor(3)
 
   -- Target & Safety Status Strip
   local targetLine = st.targetId and st.targetId ~= 0

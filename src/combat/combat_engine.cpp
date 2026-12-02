@@ -807,11 +807,16 @@ bool CombatEngine::try_pet_summon(const CombatSnapshot& snapshot, ICombatActions
 
     // If no pet spell is currently memorized, memorize the best known pet spell into the target gem.
     if (!profile_.rememorize_missing || snapshot.usable_gems <= 0) return false;
-    if (last_used != 0 && snapshot.now_ms >= last_used && (snapshot.now_ms - last_used) < cooldown_ms) {
+    constexpr std::uint64_t kMemoCooldownMs = 15000;
+    if (last_used != 0 && snapshot.now_ms >= last_used && (snapshot.now_ms - last_used) < kMemoCooldownMs) {
         return false;
     }
     if (const KnownSpellInfo* known = resolve_known_spell(snapshot, spec)) {
         const int gem_idx = std::clamp(preferred_gem - 1, 0, snapshot.usable_gems - 1);
+        movement_.force_stop("Memorizing pet spell", actions, profile_.dry_run, nullptr);
+        if (!snapshot.sitting && !profile_.dry_run) {
+            actions.set_stand_state(false);
+        }
         bool ok = true;
         if (!profile_.dry_run) {
             ok = actions.memorize_gem(known->book_slot, gem_idx);
