@@ -2325,8 +2325,10 @@ void ClientApp::on_corpse_busy() {
     if (cid == 0) return;
 
     const std::uint64_t jitter =
-        static_cast<std::uint64_t>(std::hash<std::string>{}(conn_->character_name()) % 2500);
-    corpse_busy_until_ms_[cid] = now_ms + 2500 + jitter;
+        static_cast<std::uint64_t>(std::hash<std::string>{}(conn_->character_name()) % 4000);
+    corpse_busy_until_ms_[cid] = now_ms + 8000 + jitter;
+    loot_busy_pause_until_ms_ = now_ms + 1200 + (jitter % 1500);
+    if (nav_ && nav_->has_goal()) nav_->stop("Corpse busy; waiting");
 }
 
 bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
@@ -2382,6 +2384,15 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     if (!epic_manager_ || !conn_ || !player_ready_ || screen_ != Screen::InGame) return;
 
     const auto& sess = conn_->loot_session();
+    if (sess && !sess->open) {
+        // An OP_LootRequest is currently in flight; wait for the server to open
+        // or refuse it before walking to or requesting another corpse.
+        if (last_epic_loot_attempt_ms_ != 0 && (now_ms - last_epic_loot_attempt_ms_) >= 4000) {
+            conn_->end_loot();
+            epic_auto_loot_opened_corpse_id_ = 0;
+        }
+        return;
+    }
     if (sess && sess->open) {
         pending_loot_retry_corpse_id_ = 0;
         if (sess->complete && sess->corpse_id != last_evaluated_epic_corpse_id_) {
@@ -2398,6 +2409,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     }
 
     if (tick_loot_distance_retry(now_ms)) return;
+    if (now_ms < loot_busy_pause_until_ms_) return;
 
     last_evaluated_epic_corpse_id_ = 0;
     if (epic_auto_loot_opened_corpse_id_ != 0 && (now_ms - last_epic_loot_attempt_ms_) >= 1500) {

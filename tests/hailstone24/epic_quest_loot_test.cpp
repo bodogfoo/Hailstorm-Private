@@ -412,3 +412,42 @@ TEST_CASE("SpellLineups: scenarios, RGMercs-style class defaults, UI contracts, 
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("Epic: character needing Pages 1-10 or Epic 1.5 Book loots them and ignores non-epic drops") {
+    const fs::path dir = make_temp_dir("epic_loot_pages");
+    EpicManager mgr(dir);
+    REQUIRE(mgr.initialize());
+
+    EpicLootPolicy pol = mgr.policy();
+    pol.dry_run = false;
+    pol.loot_for_other_characters = true;
+    mgr.set_policy(pol);
+
+    // Onfone (CLR) has no Epic 1.5 yet -> needs Page 1..10 and Epic 1.5 Book.
+    mgr.scan_character(make_snap("ez", "Onfone", "CLR", "Group 4", 1000, {}));
+
+    LootEvaluationContext ctx;
+    ctx.looter_server = "ez";
+    ctx.looter_character = "Onfone";
+    ctx.looter_class = "CLR";
+    ctx.looter_group = "Group 4";
+    ctx.looter_online = true;
+    ctx.now_ms = 2000;
+
+    LootCandidate non_epic{5001, 0, 68858, "Dakkamor's Boots of the Divine", 1, false, false, true, false, false};
+    auto d_non = mgr.evaluate_loot(non_epic, ctx, true);
+    CHECK(d_non.outcome == LootDecisionOutcome::LeaveBecauseUnnecessary);
+
+    LootCandidate page1{5001, 1, 90001, "Page 1", 1, true, false, false, false, false};
+    auto d_page = mgr.evaluate_loot(page1, ctx, true);
+    CHECK(d_page.outcome == LootDecisionOutcome::LootForCharacter);
+    CHECK(d_page.recipient == "Onfone");
+
+    LootCandidate book{5001, 2, 90002, "Epic 1.5 Book", 1, true, false, false, false, false};
+    auto d_book = mgr.evaluate_loot(book, ctx, true);
+    CHECK(d_book.outcome == LootDecisionOutcome::LootForCharacter);
+    CHECK(d_book.recipient == "Onfone");
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

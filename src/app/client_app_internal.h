@@ -1272,6 +1272,7 @@ private:
     std::uint64_t pending_loot_retry_until_ms_ = 0;
     std::uint64_t last_loot_retry_nav_ms_ = 0;
     std::uint64_t last_epic_loot_attempt_ms_ = 0;
+    std::uint64_t loot_busy_pause_until_ms_ = 0;
     std::uint64_t force_epic_corpse_check_until_ms_ = 0;
     std::unordered_map<std::uint32_t, std::uint64_t> recently_looted_corpses_;
     std::unordered_map<std::uint32_t, std::uint64_t> corpse_busy_until_ms_;
