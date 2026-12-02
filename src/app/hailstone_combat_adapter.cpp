@@ -460,6 +460,8 @@ bool HailstoneCombatAdapter::memorize_gem(int book_slot, int gem_index) {
         conn_->in_combat() || book_slot < 0 || gem_index < 0 || gem_index >= conn_->usable_gems()) {
         return false;
     }
+    if (nav_) nav_->stop("Memorizing spell");
+    if (!conn_->sitting()) conn_->set_stand_state(net::kStandSitting);
     conn_->memorize(book_slot, gem_index);
     return true;
 }
@@ -470,6 +472,8 @@ bool HailstoneCombatAdapter::memorize_loadout(
         conn_->in_combat() || gem_spells.empty()) {
         return false;
     }
+    if (nav_) nav_->stop("Memorizing loadout");
+    if (!conn_->sitting()) conn_->set_stand_state(net::kStandSitting);
     std::array<std::int32_t, game::kLoadoutGems> set_arr{};
     set_arr.fill(-1);
     bool any_in_set = false;

@@ -678,21 +678,11 @@ local function drawWindow(x, y, w, h, s)
   if ui.Button("Save##combatSave", 58 * s, 26 * s) then
     runCmd("save")
   end
-
-  ui.SameLine()
-  local stateColor = colorByName(STATE_COLORS[st.state] or "text")
-  colored(stateColor, string.format("  [%s]", st.state or "Idle"))
-  ui.SameLine()
-  colored(C.muted, string.format("%s (%s) · %s · %s",
-    st.characterName ~= "" and st.characterName or "Unknown",
-    st.classShort ~= "" and st.classShort or "?",
-    st.zoneShort ~= "" and st.zoneShort or "Offline",
-    st.role ~= "" and st.role or "Default"))
   ui.SameLine()
   ui.PushStyleColor(ui.Col.Button, C.good[1] * 0.65, C.good[2] * 0.65, C.good[3] * 0.65, 0.90)
   ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1] * 0.85, C.good[2] * 0.85, C.good[3] * 0.85, 1.0)
   ui.PushStyleColor(ui.Col.ButtonActive, C.good[1], C.good[2], C.good[3], 1.0)
-  if ui.Button("Switch to Yavaha##combatYavaha", 122 * s, 22 * s) then
+  if ui.Button("Yavaha##combatYavaha", 66 * s, 26 * s) then
     local target = "mq-group1-02"
     if API.commander and API.commander.Status then
       local cst = API.commander.Status()
@@ -706,6 +696,17 @@ local function drawWindow(x, y, w, h, s)
     runCommander("switch_tab", target, "")
   end
   ui.PopStyleColor(3)
+  if ui.IsItemHovered() then ui.SetTooltip("Switch live view to Yavaha") end
+
+  ui.SameLine()
+  local stateColor = colorByName(STATE_COLORS[st.state] or "text")
+  colored(stateColor, string.format("  [%s]", st.state or "Idle"))
+  ui.SameLine()
+  colored(C.muted, string.format("%s (%s) · %s · %s",
+    st.characterName ~= "" and st.characterName or "Unknown",
+    st.classShort ~= "" and st.classShort or "?",
+    st.zoneShort ~= "" and st.zoneShort or "Offline",
+    st.role ~= "" and st.role or "Default"))
 
   -- Target & Safety Status Strip
   local targetLine = st.targetId and st.targetId ~= 0

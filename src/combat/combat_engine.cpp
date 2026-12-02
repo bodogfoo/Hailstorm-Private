@@ -1121,8 +1121,9 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             last_rememorize_attempt_ms_ = snapshot.now_ms;
 
             if (plan.allowed && !plan.slots_to_memorize.empty()) {
-                if (snapshot.sitting && !profile_.dry_run) {
-                    // ClientApp memorizes normally even while sitting or GameConnection memorize handles it; do not block.
+                movement_.force_stop("Memorizing loadout", actions, profile_.dry_run, nullptr);
+                if (!snapshot.sitting && !profile_.dry_run) {
+                    actions.set_stand_state(false);
                 }
                 if (plan.use_batch_set) {
                     std::vector<std::pair<int, std::uint32_t>> batch;
@@ -1181,18 +1182,21 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             }
         }
 
-        // Out-of-combat movement (follow / assist range).
-        movement_.update(target_ooc_state, snapshot, profile_, nullptr, assist_spawn, follow_spawn,
-                         actions, profile_.dry_run);
+        // Out-of-combat movement (follow / assist range): do not walk while memorizing spells
+        // since moving stands the character up and interrupts memorization.
+        if (!snapshot.memorizing && pending_memo_checks_.empty()) {
+            movement_.update(target_ooc_state, snapshot, profile_, nullptr, assist_spawn, follow_spawn,
+                             actions, profile_.dry_run);
+        }
 
         // Support before buffs and the idle path: a rez, a heal or a pet heal.
-        if (!snapshot.memorizing && try_support_action(snapshot, actions)) {
+        if (!snapshot.memorizing && pending_memo_checks_.empty() && try_support_action(snapshot, actions)) {
             idle_reason_ = "Support action";
             return;
         }
 
         // Summon pet when missing (e.g. NEC / MAG).
-        if (!snapshot.memorizing && try_pet_summon(snapshot, actions)) {
+        if (!snapshot.memorizing && pending_memo_checks_.empty() && try_pet_summon(snapshot, actions)) {
             idle_reason_ = "Summoning pet";
             return;
         }
