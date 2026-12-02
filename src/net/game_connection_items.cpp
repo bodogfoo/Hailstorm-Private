@@ -1276,9 +1276,15 @@ void GameConnection::loot_all_now() {
 
 void GameConnection::end_loot() {
     if (!loot_) return;
+    const bool was_open = loot_->open;
     extension_loot_all_ = false;
     if (quantity_ && quantity_->op == QuantityOp::ExtensionLoot) quantity_.reset();
     loot_session_generation_ = core::next_process_identity();
+    if (!was_open) {
+        // The server never opened this session; reset locally so future loot requests are not wedged.
+        reset_loot_session();
+        return;
+    }
     send_zone(encode_end_loot_request(loot_->corpse_id));
     hide_looted_corpse(); // /hidecorpses looted (net/game_connection_game_commands.cpp)
     // The server answers OP_LootComplete, which closes the session.

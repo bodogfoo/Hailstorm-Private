@@ -110,6 +110,9 @@ bool ClientApp::right_click_spawn(std::uint32_t id) {
         return true;
     }
     if (!sp.is_corpse) return false;
+    if (const auto& sess = conn_->loot_session(); sess && !sess->open) {
+        conn_->end_loot();
+    }
     conn_->set_target(*hit);
     conn_->loot(*hit);
     return true;
