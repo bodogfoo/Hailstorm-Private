@@ -523,7 +523,7 @@ RuleSelection select_next_rule(const CombatSnapshot& snapshot,
 
     for (std::size_t idx : order) {
         const CombatSpellRule& rule = profile.rules[idx];
-        if (!rule.enabled) {
+        if (!rule.enabled || rule.name == "PetSummon" || rule.name == "MezAdd") {
             continue;
         }
 

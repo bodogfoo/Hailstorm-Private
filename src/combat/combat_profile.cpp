@@ -249,18 +249,33 @@ CombatProfile make_nec_profile() {
     // Supports exact names or pipe-separated fallback spell lines for RoF2/EZ levels.
     set_gem(p, 0, "Splurt|Pyrocruor|Blood of Thule|Cessation of Cor|Boiling Blood|Heat Blood", true);
     set_gem(p, 1, "Scent of Terris|Scent of Darkness|Scent of Shadow|Scent of Dusk", true);
-    set_gem(p, 2, "Dooming Darkness|Cascading Darkness|Engulfing Darkness|Clinging Darkness", true);
-    set_gem(p, 3, "Siphon Life|Drain Soul|Drain Spirit|Lifetap|Lifespike|Lifedraw", true);
-    set_gem(p, 4, "Horror|Funeral Pyre of Kelador|Venom of the Snake|Envenomed Bolt|Poison Bolt", true);
-    set_gem(p, 5, "Renew Bones|Mend Bones|Convoke Shadow|Animate Dead", false);
+    set_gem(p, 2, "Fang of Death|Dooming Darkness|Cascading Darkness|Engulfing Darkness|Clinging Darkness", true);
+    set_gem(p, 3, "Dread Pyre|Ashengate Pyre|Siphon Life|Drain Soul|Drain Spirit|Lifetap|Lifespike|Lifedraw", true);
+    set_gem(p, 4, "Blood of Thule|Ancient: Curse of Mori|Chaos Venom|Horror|Funeral Pyre of Kelador|Venom of the Snake|Envenomed Bolt|Poison Bolt", true);
+    set_gem(p, 5, "Dark Salve|Chilling Renewal|Renew Bones|Mend Bones|Convoke Shadow|Animate Dead", false);
     set_gem(p, 6, "Seduction of Saryrn|Arch Lich|Demi Lich|Lich|Call of Bones|Dark Pact", false);
-    set_gem(p, 7, "Feign Death|Harmshield", false);
+    set_gem(p, 7, "Mind Wrack|Dark Assassin|Lost Soul|Child of Bertoxxulous|Feign Death|Harmshield", false);
+    set_gem(p, 8, "Dark Salve|Chilling Renewal|Renew Bones|Mend Bones", false);
 
     {
         CombatSpellRule r;
+        r.name = "PetSummon";
+        r.spell_name = "Dark Assassin|Lost Soul|Child of Bertoxxulous|Servant of Bones|Emissary of Thule|Minion of Shadows|Cackling Bones|Animate Dead";
+        r.preferred_gem = 8;
+        r.target = TargetKind::Self;
+        r.combat_condition = CombatCondition::OutOfCombatOnly;
+        r.priority = 99;
+        r.min_mana_pct = 10;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 5000;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
         r.name = "EmergencyLifetap";
-        r.spell_name = "Siphon Life|Drain Soul|Drain Spirit|Lifetap|Lifespike|Lifedraw";
-        r.preferred_gem = 4;
+        r.spell_name = "Siphon Life|Drain Soul|Drain Spirit|Touch of Night|Fang of Death|Lifetap|Lifespike|Lifedraw";
+        r.preferred_gem = 3;
         r.target = TargetKind::HostileTarget;
         r.combat_condition = CombatCondition::EngagedTargetOnly;
         r.priority = 98;
@@ -274,8 +289,8 @@ CombatProfile make_nec_profile() {
     {
         CombatSpellRule r;
         r.name = "PetHeal";
-        r.spell_name = "Renew Bones|Mend Bones";
-        r.preferred_gem = 6;
+        r.spell_name = "Dark Salve|Chilling Renewal|Renew Bones|Mend Bones";
+        r.preferred_gem = 9;
         r.target = TargetKind::Pet;
         r.combat_condition = CombatCondition::Always;
         r.priority = 90;
@@ -289,7 +304,7 @@ CombatProfile make_nec_profile() {
     {
         CombatSpellRule r;
         r.name = "SnareDarkness";
-        r.spell_name = "Dooming Darkness|Cascading Darkness|Engulfing Darkness|Clinging Darkness";
+        r.spell_name = "Fang of Death|Dooming Darkness|Cascading Darkness|Engulfing Darkness|Clinging Darkness";
         r.preferred_gem = 3;
         r.target = TargetKind::HostileTarget;
         r.combat_condition = CombatCondition::EngagedTargetOnly;
@@ -309,7 +324,7 @@ CombatProfile make_nec_profile() {
         r.preferred_gem = 2;
         r.target = TargetKind::HostileTarget;
         r.combat_condition = CombatCondition::EngagedTargetOnly;
-        r.priority = 82;
+        r.priority = 84;
         r.target_min_hp_pct = 35;
         r.min_mana_pct = 15;
         r.max_range = 150.0f;
@@ -320,9 +335,57 @@ CombatProfile make_nec_profile() {
     }
     {
         CombatSpellRule r;
-        r.name = "PrimaryDot";
-        r.spell_name = "Splurt|Pyrocruor|Blood of Thule|Cessation of Cor|Boiling Blood|Heat Blood";
-        r.preferred_gem = 1;
+        r.name = "DreadPyreDot";
+        r.spell_name = "Dread Pyre|Ashengate Pyre|Funeral Pyre of Kelador";
+        r.preferred_gem = 4;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 82;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 15;
+        r.max_range = 150.0f;
+        r.cooldown_ms = 18000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "CurseOfMoriDot";
+        r.spell_name = "Ancient: Curse of Mori|Curse of Mortality|Horror";
+        r.preferred_gem = 6;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 80;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 15;
+        r.max_range = 150.0f;
+        r.cooldown_ms = 18000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "ChaosVenomDot";
+        r.spell_name = "Chaos Venom|Envenomed Bolt|Chilling Embrace|Poison Bolt";
+        r.preferred_gem = 7;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 78;
+        r.target_min_hp_pct = 18;
+        r.min_mana_pct = 15;
+        r.max_range = 150.0f;
+        r.cooldown_ms = 14000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "BloodOfThuleDot";
+        r.spell_name = "Blood of Thule|Pyrocruor|Ignite Blood|Heat Blood";
+        r.preferred_gem = 5;
         r.target = TargetKind::HostileTarget;
         r.combat_condition = CombatCondition::EngagedTargetOnly;
         r.priority = 76;
@@ -336,16 +399,32 @@ CombatProfile make_nec_profile() {
     }
     {
         CombatSpellRule r;
-        r.name = "PoisonDot";
-        r.spell_name = "Horror|Funeral Pyre of Kelador|Venom of the Snake|Envenomed Bolt|Poison Bolt";
-        r.preferred_gem = 5;
+        r.name = "PrimaryDot";
+        r.spell_name = "Splurt|Pyrocruor|Blood of Thule|Cessation of Cor|Boiling Blood|Heat Blood";
+        r.preferred_gem = 1;
         r.target = TargetKind::HostileTarget;
         r.combat_condition = CombatCondition::EngagedTargetOnly;
-        r.priority = 70;
-        r.target_min_hp_pct = 18;
-        r.min_mana_pct = 20;
+        r.priority = 74;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 15;
         r.max_range = 150.0f;
-        r.cooldown_ms = 12000;
+        r.cooldown_ms = 18000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "MindWrackDot";
+        r.spell_name = "Mind Wrack";
+        r.preferred_gem = 8;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 72;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 15;
+        r.max_range = 150.0f;
+        r.cooldown_ms = 18000;
         r.require_buff_missing = true;
         r.detrimental = true;
         p.rules.push_back(std::move(r));
@@ -700,9 +779,122 @@ SpellActionKind parse_spell_action_kind(std::string_view text, SpellActionKind f
     return fallback;
 }
 
+CombatProfile make_enc_profile() {
+    CombatProfile p;
+    p.profile_name = "Enchanter Native Default";
+    p.class_short = "ENC";
+    p.role = "cc";
+    p.mode = "assist";
+    p.auto_loadout = false;
+    p.rememorize_missing = true;
+    p.allow_melee_attack = false;
+    p.allow_pet_attack = true;
+    p.use_abilities = false;
+
+    p.assist_target = "main_assist";
+    p.follow_target = "main_tank";
+    p.follow_distance = 22.0f;
+    p.movement_mode = MovementMode::RangedRange;
+    p.assist_range = 90.0f;
+    p.ranged_min_range = 20.0f;
+    p.ranged_max_range = 125.0f;
+    p.disengage_distance = 175.0f;
+    p.retreat_hp_pct = 18;
+    p.retreat_distance = 45.0f;
+
+    set_gem(p, 0, "Euphoria|Bliss|Apathy|Glamour of Kintaz|Entrance|Mesmerize", true);
+    set_gem(p, 1, "Bliss of the Nihil|Word of Morell|Wave of Sleep|Fascination", false);
+    set_gem(p, 2, "Howl of Tashan|Tashanian|Tashania|Tashani|Tashina", true);
+    set_gem(p, 3, "Desolate Deeds|Forlorn Deeds|Shiftless Deeds|Tepid Deeds", true);
+    set_gem(p, 4, "Synapsis Spasm|Madness of Ikkibi|Dementia|Chaotic Feedback", false);
+    set_gem(p, 5, "Boon of the Garou|Speed of Salik|Vallon's Quickening|Swift Like the Wind|Alacrity", false);
+    set_gem(p, 6, "Mana Flare|Clarity II|Clarity|Breeze", false);
+    set_gem(p, 7, "Recant Magic|Pillage Enchantment|Nullify Magic|Cancel Magic", false);
+    set_gem(p, 8, "Ancient: Neurosis|Insanity|Dementing Visions", false);
+
+    {
+        CombatSpellRule r;
+        r.name = "MezAdd";
+        r.spell_name = "Euphoria|Bliss|Apathy|Glamour of Kintaz|Entrance|Mesmerize";
+        r.preferred_gem = 1;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::InCombatOnly;
+        r.priority = 105;
+        r.min_mana_pct = 5;
+        r.max_range = 180.0f;
+        r.cooldown_ms = 2000;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "TashDebuff";
+        r.spell_name = "Howl of Tashan|Tashanian|Tashania|Tashani|Tashina";
+        r.preferred_gem = 3;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 92;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 10;
+        r.max_range = 160.0f;
+        r.cooldown_ms = 30000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "SlowDebuff";
+        r.spell_name = "Desolate Deeds|Forlorn Deeds|Shiftless Deeds|Tepid Deeds";
+        r.preferred_gem = 4;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 88;
+        r.target_min_hp_pct = 20;
+        r.min_mana_pct = 12;
+        r.max_range = 160.0f;
+        r.cooldown_ms = 30000;
+        r.require_buff_missing = true;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "Nuke1";
+        r.spell_name = "Synapsis Spasm|Madness of Ikkibi|Dementia|Chaotic Feedback";
+        r.preferred_gem = 5;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 70;
+        r.target_min_hp_pct = 5;
+        r.min_mana_pct = 25;
+        r.max_range = 160.0f;
+        r.cooldown_ms = 3000;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "Nuke2";
+        r.spell_name = "Ancient: Neurosis|Insanity|Dementing Visions";
+        r.preferred_gem = 9;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 65;
+        r.target_min_hp_pct = 5;
+        r.min_mana_pct = 25;
+        r.max_range = 160.0f;
+        r.cooldown_ms = 4000;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    return p;
+}
+
 CombatProfile default_combat_profile_for_class(std::string_view class_short) {
     const std::string cls = upper_copy(trim_copy(class_short));
     if (cls == "NEC") return make_nec_profile();
+    if (cls == "ENC") return make_enc_profile();
     if (cls == "ROG") return make_rog_profile();
     if (cls == "CLR") return make_clr_profile();
     if (cls == "WAR") return make_war_profile();

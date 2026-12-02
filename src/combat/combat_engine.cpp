@@ -338,6 +338,7 @@ void CombatEngine::on_zone_change(ICombatActions* actions, std::string_view new_
     pet_attack_target_id_ = 0;
     assist_target_id_ = 0;
     assist_target_name_.clear();
+    mezzed_until_ms_.clear();
     if (actions) {
         stop_offensive_actions(nullptr, *actions, "Zone change");
         movement_.force_stop("Zone change", *actions, profile_.dry_run, nullptr);
@@ -760,6 +761,137 @@ bool CombatEngine::try_support_action(const CombatSnapshot& snapshot, ICombatAct
     return true;
 }
 
+bool CombatEngine::try_pet_summon(const CombatSnapshot& snapshot, ICombatActions& actions) {
+    if (!profile_.allow_pet_attack || snapshot.has_pet || snapshot.pet_id != 0 ||
+        snapshot.me.dead || snapshot.stunned || snapshot.casting ||
+        snapshot.memorizing || snapshot.in_combat) {
+        return false;
+    }
+
+    const CombatSpellRule* rule = find_enabled_rule(profile_, "PetSummon");
+    std::string spec;
+    int preferred_gem = 8;
+    std::uint64_t cooldown_ms = 5000;
+    if (rule) {
+        spec = rule->spell_name;
+        preferred_gem = rule->preferred_gem > 0 ? rule->preferred_gem : 8;
+        cooldown_ms = rule->cooldown_ms > 0 ? rule->cooldown_ms : 5000;
+    } else if (profile_.class_short == "NEC") {
+        spec = "Dark Assassin|Lost Soul|Child of Bertoxxulous|Servant of Bones|Emissary of Thule|Minion of Shadows|Cackling Bones|Animate Dead";
+        preferred_gem = std::max(1, std::min(8, snapshot.usable_gems));
+    } else {
+        return false;
+    }
+
+    std::uint64_t last_used = 0;
+    if (const auto it = last_rule_used_ms_.find("PetSummon"); it != last_rule_used_ms_.end()) {
+        last_used = it->second;
+    }
+    const CastReadiness readiness = evaluate_cast_readiness(snapshot, spec, 0, last_used, cooldown_ms);
+    if (readiness.castable) {
+        if (snapshot.sitting && !profile_.dry_run) {
+            actions.set_stand_state(true);
+        }
+        bool ok = true;
+        if (!profile_.dry_run) {
+            ok = actions.cast_gem(readiness.gem_index);
+        }
+        if (ok) {
+            last_rule_used_ms_["PetSummon"] = snapshot.now_ms;
+            last_cast_ = "Pet summon";
+            append_action(snapshot.now_ms, profile_.dry_run, "pet", "Summoning pet (" + spec + ")", &actions);
+            return true;
+        }
+        return false;
+    }
+
+    // If no pet spell is currently memorized, memorize the best known pet spell into the target gem.
+    if (!profile_.rememorize_missing || snapshot.usable_gems <= 0) return false;
+    if (last_used != 0 && snapshot.now_ms >= last_used && (snapshot.now_ms - last_used) < cooldown_ms) {
+        return false;
+    }
+    if (const KnownSpellInfo* known = resolve_known_spell(snapshot, spec)) {
+        const int gem_idx = std::clamp(preferred_gem - 1, 0, snapshot.usable_gems - 1);
+        bool ok = true;
+        if (!profile_.dry_run) {
+            ok = actions.memorize_gem(known->book_slot, gem_idx);
+        }
+        if (ok) {
+            last_rule_used_ms_["PetSummon"] = snapshot.now_ms;
+            append_action(snapshot.now_ms, profile_.dry_run, "pet",
+                          "Memorizing pet spell " + known->spell_name + " into Gem " + std::to_string(gem_idx + 1),
+                          &actions);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CombatEngine::try_crowd_control(const CombatSnapshot& snapshot,
+                                       std::uint32_t main_target_id,
+                                       ICombatActions& actions) {
+    const CombatSpellRule* rule = find_enabled_rule(profile_, "MezAdd");
+    if (!rule && profile_.class_short != "ENC") return false;
+    if (snapshot.me.dead || snapshot.stunned || snapshot.casting || snapshot.memorizing) {
+        return false;
+    }
+    if (snapshot.xtarget_haters.empty()) return false;
+
+    const std::string spec =
+        rule ? rule->spell_name : "Euphoria|Bliss|Apathy|Glamour of Kintaz|Entrance|Mesmerize";
+    const std::uint64_t cooldown_ms = (rule && rule->cooldown_ms > 0) ? rule->cooldown_ms : 2000;
+    const float max_range = (rule && rule->max_range > 0.0f) ? rule->max_range : 180.0f;
+
+    std::uint64_t last_used = 0;
+    if (const auto it = last_rule_used_ms_.find("MezAdd"); it != last_rule_used_ms_.end()) {
+        last_used = it->second;
+    }
+
+    for (auto it = mezzed_until_ms_.begin(); it != mezzed_until_ms_.end();) {
+        if (snapshot.now_ms >= it->second) it = mezzed_until_ms_.erase(it);
+        else ++it;
+    }
+
+    for (std::uint32_t sid : snapshot.xtarget_haters) {
+        if (sid == 0 || sid == main_target_id) continue;
+        if (mezzed_until_ms_.contains(sid)) continue;
+        const SpawnSnapshot* add = find_spawn_by_id(snapshot, sid);
+        if (!add || !add->is_npc || add->is_corpse || add->dead || add->is_pet ||
+            add->is_mercenary || add->pet_owner_id != 0) {
+            continue;
+        }
+        if (snapshot.me.position.distance_2d(add->position) > max_range) continue;
+
+        CombatSnapshot check_snap = snapshot;
+        check_snap.has_target = true;
+        check_snap.target = *add;
+        const CastReadiness readiness = evaluate_cast_readiness(check_snap, spec, 0, last_used, cooldown_ms);
+        if (!readiness.castable) continue;
+
+        if (snapshot.sitting && !profile_.dry_run) {
+            actions.set_stand_state(true);
+        }
+        if (!snapshot.has_target || snapshot.target.id != sid) {
+            if (!profile_.dry_run) {
+                actions.set_target(sid);
+            }
+        }
+        bool ok = true;
+        if (!profile_.dry_run) {
+            ok = actions.cast_gem(readiness.gem_index);
+        }
+        if (ok) {
+            mezzed_until_ms_[sid] = snapshot.now_ms + 30000;
+            last_rule_used_ms_["MezAdd"] = snapshot.now_ms;
+            last_cast_ = "Mez: " + add->name;
+            append_action(snapshot.now_ms, profile_.dry_run, "cast", "Mez add -> " + add->name, &actions);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions) {
     last_tick_ms_ = snapshot.now_ms;
     // The guard runs on every return path below, so an idle tick is recorded once
@@ -1054,6 +1186,12 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             return;
         }
 
+        // Summon pet when missing (e.g. NEC / MAG).
+        if (!snapshot.memorizing && try_pet_summon(snapshot, actions)) {
+            idle_reason_ = "Summoning pet";
+            return;
+        }
+
         // Evaluate out-of-combat / always rules (self buffs, out-of-combat heals, etc.)
         if (!snapshot.in_combat && !snapshot.memorizing) {
             RuleSelection ooc = select_next_rule(snapshot, profile_, nullptr, false, false, last_rule_used_ms_);
@@ -1197,6 +1335,11 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
     // Support before damage: a heal or a rez outranks the damage rotation.
     if (try_support_action(snapshot, actions)) {
+        return;
+    }
+
+    // Crowd control: mez unmezzed XTarget adds before nuking/debuffing the main target.
+    if (try_crowd_control(snapshot, hostile->id, actions)) {
         return;
     }
 

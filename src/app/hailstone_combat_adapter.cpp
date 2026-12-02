@@ -16,6 +16,7 @@
 #include "game/mechanics/melee.h"
 #include "game/spells.h"
 #include "game/world_state.h"
+#include "game/xtarget.h"
 #include "ipc/session_bus.h"
 #include "nav/nav_control.h"
 #include "net/game_connection.h"
@@ -189,6 +190,13 @@ combat::CombatSnapshot build_combat_snapshot(const net::GameConnection& conn,
     snap.spawns.reserve(world.spawns.size());
     for (const auto& [id, sp] : world.spawns) {
         snap.spawns.push_back(convert_spawn(sp));
+    }
+
+    // Extended target auto-haters (for add mezzing / crowd control)
+    for (const auto& xt : conn.xtargets().slots) {
+        if (xt.spawn_id != 0 && xt.type == game::kXTargetAutoHater) {
+            snap.xtarget_haters.push_back(xt.spawn_id);
+        }
     }
 
     // Active target

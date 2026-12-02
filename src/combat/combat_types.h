@@ -268,6 +268,7 @@ struct CombatSnapshot {
     std::vector<ActiveBuffInfo> pet_buffs;
     std::vector<GroupMemberSnapshot> group_members;
     std::vector<SpawnSnapshot> spawns;
+    std::vector<std::uint32_t> xtarget_haters;
 };
 
 struct CombatSpellRule {

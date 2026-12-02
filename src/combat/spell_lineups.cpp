@@ -207,25 +207,25 @@ std::vector<ScenarioGemSlot> default_scenario_lineup(std::string_view class_shor
     if (cls == "NEC") {
         if (scenario == LineupScenario::BossMode) {
             return {
-                make_slot(0, "Pyre of Mori", TK::HostileTarget, CC::InCombatOnly, 100, 0, 99, 18000),
-                make_slot(1, "Chaos Venom", TK::HostileTarget, CC::InCombatOnly, 95, 0, 99, 24000),
-                make_slot(2, "Dread Pyre", TK::HostileTarget, CC::InCombatOnly, 90, 0, 99, 24000),
-                make_slot(3, "Dark Nightmare", TK::HostileTarget, CC::InCombatOnly, 85, 0, 99, 18000),
-                make_slot(4, "Acikin", TK::HostileTarget, CC::InCombatOnly, 80, 0, 99),
-                make_slot(5, "Scent of Midnight", TK::HostileTarget, CC::InCombatOnly, 75, 0, 100, 45000),
-                make_slot(6, "Mind Wrack", TK::HostileTarget, CC::InCombatOnly, 65, 0, 99, 12000),
-                make_slot(7, "Shadowbond", TK::GroupTank, CC::InCombatOnly, 60, 0, 75, 15000),
+                make_slot(0, "Dread Pyre", TK::HostileTarget, CC::InCombatOnly, 100, 0, 99, 18000),
+                make_slot(1, "Ancient: Curse of Mori", TK::HostileTarget, CC::InCombatOnly, 95, 0, 99, 18000),
+                make_slot(2, "Chaos Venom", TK::HostileTarget, CC::InCombatOnly, 90, 0, 99, 14000),
+                make_slot(3, "Blood of Thule", TK::HostileTarget, CC::InCombatOnly, 85, 0, 99, 18000),
+                make_slot(4, "Splurt", TK::HostileTarget, CC::InCombatOnly, 80, 0, 99, 18000),
+                make_slot(5, "Scent of Terris", TK::HostileTarget, CC::InCombatOnly, 75, 0, 100, 24000),
+                make_slot(6, "Mind Wrack", TK::HostileTarget, CC::InCombatOnly, 65, 0, 99, 18000),
+                make_slot(7, "Dark Salve", TK::Pet, CC::InCombatOnly, 90, 0, 65, 6000),
             };
         }
         return {
-            make_slot(0, "Acikin", TK::HostileTarget, CC::InCombatOnly, 100, 0, 99),
-            make_slot(1, "Pyre of Mori", TK::HostileTarget, CC::InCombatOnly, 95, 0, 99, 18000),
-            make_slot(2, "Chaos Venom", TK::HostileTarget, CC::InCombatOnly, 90, 0, 99, 24000),
-            make_slot(3, "Mind Wrack", TK::HostileTarget, CC::InCombatOnly, 80, 0, 99, 12000),
-            make_slot(4, "Scent of Midnight", TK::HostileTarget, CC::InCombatOnly, 75, 0, 100, 45000),
-            make_slot(5, "Shadowbond", TK::GroupTank, CC::InCombatOnly, 65, 0, 75, 15000),
-            make_slot(6, "Glyph of Darkness", TK::Pet, CC::OutOfCombatOnly, 50),
-            make_slot(7, "Call of the Corpse", TK::Self, CC::OutOfCombatOnly, 40),
+            make_slot(0, "Splurt", TK::HostileTarget, CC::InCombatOnly, 100, 0, 99, 18000),
+            make_slot(1, "Scent of Terris", TK::HostileTarget, CC::InCombatOnly, 95, 0, 100, 24000),
+            make_slot(2, "Fang of Death", TK::HostileTarget, CC::InCombatOnly, 90, 0, 99, 18000),
+            make_slot(3, "Dread Pyre", TK::HostileTarget, CC::InCombatOnly, 85, 0, 99, 18000),
+            make_slot(4, "Blood of Thule", TK::HostileTarget, CC::InCombatOnly, 80, 0, 99, 18000),
+            make_slot(5, "Ancient: Curse of Mori", TK::HostileTarget, CC::InCombatOnly, 75, 0, 99, 18000),
+            make_slot(6, "Chaos Venom", TK::HostileTarget, CC::InCombatOnly, 70, 0, 99, 14000),
+            make_slot(7, "Dark Assassin", TK::Self, CC::OutOfCombatOnly, 99),
         };
     }
 

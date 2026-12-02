@@ -117,10 +117,13 @@ private:
     // records why and lets the rotation have the tick: a healer with an empty
     // heal gem still fights.
     bool try_support_action(const CombatSnapshot& snapshot, ICombatActions& actions);
+    bool try_pet_summon(const CombatSnapshot& snapshot, ICombatActions& actions);
+    bool try_crowd_control(const CombatSnapshot& snapshot, std::uint32_t main_target_id, ICombatActions& actions);
 
     LoadoutAudit last_audit_{};
     MovementController movement_{};
     std::unordered_map<std::string, std::uint64_t> last_rule_used_ms_;
+    std::unordered_map<std::uint32_t, std::uint64_t> mezzed_until_ms_;
     std::deque<TransitionLogEntry> transitions_;
     std::deque<ActionLogEntry> actions_;
     std::deque<std::string> failed_memorizations_;

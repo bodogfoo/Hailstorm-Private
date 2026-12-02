@@ -70,6 +70,9 @@ SupportSettings support_settings_from_profile(const CombatProfile& profile,
     }
     if (const CombatSpellRule* r = find_rule(profile, "PetHeal")) {
         s.pet_heal_spell = r->spell_name;
+        if (profile.class_short == "NEC" && s.pet_heal_spell.find("Dark Salve") == std::string::npos) {
+            s.pet_heal_spell = "Dark Salve|Chilling Renewal|" + s.pet_heal_spell;
+        }
         s.allow_pet_heal = profile.allow_pet_attack;
     } else {
         s.allow_pet_heal = false;

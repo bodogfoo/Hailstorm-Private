@@ -1316,3 +1316,107 @@ TEST_CASE("CombatEngine: an assisted target at full HP is engaged, not vetoed") 
     CHECK(actions.auto_attacks == std::vector<bool>{true});
     CHECK(engine.status_snapshot(&snap).target_id == 401);
 }
+
+TEST_CASE("Combat: NEC summons pet when missing and ENC mezzes XTarget adds") {
+    // 1. NEC pet summon when pet is missing (memorized in Gem 8)
+    {
+        CombatProfile nec = default_combat_profile_for_class("NEC");
+        CombatSnapshot snap;
+        snap.now_ms = 1000;
+        snap.in_zone = true;
+        snap.character_name = "Norosun";
+        snap.class_short = "NEC";
+        snap.level = 70;
+        snap.mana_pct = 100;
+        snap.mana = 5000;
+        snap.max_mana = 5000;
+        snap.usable_gems = 9;
+        snap.has_pet = false;
+        snap.pet_id = 0;
+        snap.me.id = 1;
+        snap.spellbook.push_back(KnownSpellInfo{10, 5001, "Dark Assassin", 70, 200, 100.0f, false, false});
+        SpellGemInfo pet_gem;
+        pet_gem.gem_index = 7;
+        pet_gem.spell_id = 5001;
+        pet_gem.spell_name = "Dark Assassin";
+        pet_gem.usable = true;
+        pet_gem.ready = true;
+        pet_gem.mana_cost = 200;
+        pet_gem.range = 100.0f;
+        snap.gems.push_back(pet_gem);
+
+        RecordedActions actions;
+        CombatEngine engine;
+        engine.set_profile(nec);
+        engine.start();
+        engine.tick(snap, actions);
+
+        CHECK(actions.casts == std::vector<int>{7});
+    }
+
+    // 2. ENC mezzes unmezzed XTarget add (402) before attacking main target (401)
+    {
+        CombatProfile enc = default_combat_profile_for_class("ENC");
+        enc.assist_target = "Yavaha";
+
+        CombatSnapshot snap;
+        snap.now_ms = 2000;
+        snap.in_zone = true;
+        snap.character_name = "Crowdcontrol";
+        snap.class_short = "ENC";
+        snap.level = 70;
+        snap.mana_pct = 100;
+        snap.mana = 5000;
+        snap.max_mana = 5000;
+        snap.usable_gems = 9;
+        snap.me.id = 2;
+        snap.me.position = {0.0f, 0.0f, 0.0f};
+        snap.spellbook.push_back(KnownSpellInfo{10, 6001, "Euphoria", 69, 150, 200.0f, true, false});
+        snap.spellbook.push_back(KnownSpellInfo{11, 6002, "Synapsis Spasm", 70, 150, 200.0f, true, false});
+        SpellGemInfo mez_gem;
+        mez_gem.gem_index = 0;
+        mez_gem.spell_id = 6001;
+        mez_gem.spell_name = "Euphoria";
+        mez_gem.usable = true;
+        mez_gem.ready = true;
+        mez_gem.detrimental = true;
+        mez_gem.mana_cost = 150;
+        mez_gem.range = 200.0f;
+        snap.gems.push_back(mez_gem);
+
+        SpellGemInfo nuke_gem;
+        nuke_gem.gem_index = 4;
+        nuke_gem.spell_id = 6002;
+        nuke_gem.spell_name = "Synapsis Spasm";
+        nuke_gem.usable = true;
+        nuke_gem.ready = true;
+        nuke_gem.detrimental = true;
+        nuke_gem.mana_cost = 150;
+        nuke_gem.range = 200.0f;
+        snap.gems.push_back(nuke_gem);
+
+        SpawnSnapshot leader;
+        leader.id = 7;
+        leader.name = "Yavaha";
+        leader.is_npc = false;
+        leader.position = {1.0f, 0.0f, 0.0f};
+        snap.spawns.push_back(leader);
+
+        snap.spawns.push_back(make_mob(401, "main_mob", 40.0f, 0.0f, 95));
+        snap.spawns.push_back(make_mob(402, "add_mob", 45.0f, 5.0f, 100));
+        snap.assist_target_name = "Yavaha";
+        snap.assist_target_id = 401;
+        snap.has_assist_target = true;
+        snap.xtarget_haters = {401, 402};
+
+        RecordedActions actions;
+        CombatEngine engine;
+        engine.set_profile(enc);
+        engine.start();
+        engine.tick(snap, actions);
+
+        REQUIRE_FALSE(actions.targets_set.empty());
+        CHECK(actions.targets_set.back() == 402u);
+        CHECK(actions.casts == std::vector<int>{0});
+    }
+}
