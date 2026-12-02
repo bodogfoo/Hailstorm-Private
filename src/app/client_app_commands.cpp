@@ -2419,7 +2419,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     }
 
     for (auto it = recently_looted_corpses_.begin(); it != recently_looted_corpses_.end();) {
-        if (now_ms > it->second && (now_ms - it->second) > 60000) it = recently_looted_corpses_.erase(it);
+        if (now_ms > it->second && (now_ms - it->second) > 1800000) it = recently_looted_corpses_.erase(it);
         else ++it;
     }
     for (auto it = corpse_busy_until_ms_.begin(); it != corpse_busy_until_ms_.end();) {
