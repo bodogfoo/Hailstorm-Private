@@ -342,7 +342,10 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
             case 2: loot_failed(12070); break; // You may not loot this corpse at this time.
             case 4: loot_failed(5154); break;  // You cannot loot while a hostile creature is aware of your presence.
             case 5: loot_failed(12390); break; // You are too far away to loot that corpse.
-            case 7: loot_failed(0); break;     // closes without a word
+            case 7:
+                log::info("loot: server refused corpse {} quietly (action=7)", loot_->corpse_id);
+                loot_failed(0);
+                break; // closes without a word
             default: loot_->open = true; break; // the window shows
             }
         }
@@ -933,7 +936,13 @@ void GameConnection::loot(std::uint32_t corpse_id) {
     // CEverQuest::LootCorpse @0x536720 (__do_loot, a right click on a corpse): a corpse (type above 1), not while
     // dead, an item request is pending or another corpse is open; beyond its AvatarHeight * 1.6 + 14 (PlayerDistance
     // with z scale 1.2) "You are too far away to loot that corpse." (colour 0xd); else OP_LootRequest.
-    if (state_ != ConnectionState::InZone || pstatus_.dead || loot_) return;
+    if (state_ != ConnectionState::InZone || pstatus_.dead || loot_) {
+        if (loot_) {
+            log::info("loot: ignored request for corpse {} (existing session corpse={} open={})",
+                      corpse_id, loot_->corpse_id, loot_->open);
+        }
+        return;
+    }
     auto it = world_.spawns.find(corpse_id);
     if (it == world_.spawns.end() || !it->second.is_corpse) return;
     const game::Spawn* me = world_.player();

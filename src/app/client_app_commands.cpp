@@ -2302,6 +2302,7 @@ void ClientApp::evaluate_epic_loot_session() {
         if (should_loot) {
             conn_->loot_item(slot, true);
             epic_manager_->mark_slot_looted(sess->corpse_id, slot, ctx.looter_character);
+            conn_->show_chat("Auto-looted: " + item.name, 15);
         }
     }
 }
