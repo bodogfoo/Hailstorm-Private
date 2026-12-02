@@ -37,11 +37,31 @@ SupportSettings support_settings_from_profile(const CombatProfile& profile,
     s.critical_hp_pct = std::min(heal_at_hp_pct, 55);
     s.pet_heal_at_hp_pct = pet_heal_at_hp_pct;
 
-    if (const CombatSpellRule* r = find_rule(profile, "Heal")) s.heal_spell = r->spell_name;
-    if (const CombatSpellRule* r = find_rule(profile, "HealCritical")) {
-        s.critical_heal_spell = r->spell_name;
+    const CombatSpellRule* heal_rule = find_rule(profile, "Heal");
+    if (!heal_rule) heal_rule = find_rule(profile, "GroupLowestHeal");
+    if (heal_rule) s.heal_spell = heal_rule->spell_name;
+
+    const CombatSpellRule* crit_rule = find_rule(profile, "HealCritical");
+    if (!crit_rule) crit_rule = find_rule(profile, "EmergencyTankHeal");
+    if (crit_rule) s.critical_heal_spell = crit_rule->spell_name;
+
+    if (profile.class_short == "CLR") {
+        constexpr std::string_view kModernClrHeals =
+            "Ancient: Hallowed Light|Desperate Renewal|Pious Light|Pious Remedy|Pious Elixir|Ethereal Elixir|";
+        if (!s.heal_spell.empty() && s.heal_spell.find("Ancient: Hallowed Light") == std::string::npos) {
+            s.heal_spell = std::string(kModernClrHeals) + s.heal_spell;
+        }
+        if (!s.critical_heal_spell.empty() &&
+            s.critical_heal_spell.find("Ancient: Hallowed Light") == std::string::npos) {
+            s.critical_heal_spell = std::string(kModernClrHeals) + s.critical_heal_spell;
+        }
     }
-    if (const CombatSpellRule* r = find_rule(profile, "GroupHeal")) s.group_heal_spell = r->spell_name;
+
+    if (const CombatSpellRule* r = find_rule(profile, "GroupHeal")) {
+        s.group_heal_spell = r->spell_name;
+    } else if (profile.class_short == "CLR") {
+        s.group_heal_spell = "Word of Vivification|Word of Replenishment|Word of Vigor|Word of Healing";
+    }
     if (const CombatSpellRule* r = find_rule(profile, "Resurrect")) {
         s.rez_spell = r->spell_name;
         s.allow_rez = true;
@@ -63,10 +83,14 @@ SupportSettings support_settings_for_profile(const CombatProfile& profile) {
     // and the pet point on the PetHeal rule; a saved profile uses the same rules.
     int heal_at = 78;
     int pet_heal_at = 40;
-    if (const CombatSpellRule* r = find_rule(profile, "Heal")) heal_at = r->target_max_hp_pct;
+    const CombatSpellRule* heal_rule = find_rule(profile, "Heal");
+    if (!heal_rule) heal_rule = find_rule(profile, "GroupLowestHeal");
+    if (heal_rule) heal_at = heal_rule->target_max_hp_pct;
     if (const CombatSpellRule* r = find_rule(profile, "PetHeal")) pet_heal_at = r->target_max_hp_pct;
     SupportSettings s = support_settings_from_profile(profile, heal_at, pet_heal_at);
-    if (const CombatSpellRule* r = find_rule(profile, "HealCritical")) s.critical_hp_pct = r->target_max_hp_pct;
+    const CombatSpellRule* crit_rule = find_rule(profile, "HealCritical");
+    if (!crit_rule) crit_rule = find_rule(profile, "EmergencyTankHeal");
+    if (crit_rule) s.critical_hp_pct = crit_rule->target_max_hp_pct;
     return s;
 }
 

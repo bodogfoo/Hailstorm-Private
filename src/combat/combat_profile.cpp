@@ -470,17 +470,17 @@ CombatProfile make_clr_profile() {
     p.retreat_hp_pct = 15;
     p.retreat_distance = 45.0f;
 
-    set_gem(p, 0, "Complete Heal|Supernal Remedy|Holy Light|Greater Healing|Healing|Light Healing", true);
-    set_gem(p, 1, "Remedy|Fast Healing|Superior Healing", true);
-    set_gem(p, 2, "Word of Replenishment|Word of Vigor|Word of Healing", false);
-    set_gem(p, 3, "Sound of Might|Force|Holy Might|Stun", false);
-    set_gem(p, 4, "Virtue|Hand of Virtue|Aegolism|Heroism|Armor of Faith|Courage", false);
-    set_gem(p, 5, "Yaulp V|Yaulp IV|Yaulp", false);
+    set_gem(p, 0, "Ancient: Hallowed Light|Pious Light|Complete Heal|Supernal Remedy|Holy Light|Greater Healing|Healing|Light Healing", true);
+    set_gem(p, 1, "Desperate Renewal|Pious Remedy|Remedy|Fast Healing|Superior Healing", true);
+    set_gem(p, 2, "Word of Vivification|Word of Replenishment|Word of Vigor|Word of Healing", false);
+    set_gem(p, 3, "Sound of Divinity|Sound of Might|Force|Holy Might|Stun", false);
+    set_gem(p, 4, "Hand of Conviction|Virtue|Hand of Virtue|Aegolism|Heroism|Armor of Faith|Courage", false);
+    set_gem(p, 5, "Yaulp VII|Yaulp V|Yaulp IV|Yaulp", false);
 
     {
         CombatSpellRule r;
         r.name = "EmergencyTankHeal";
-        r.spell_name = "Complete Heal|Supernal Remedy|Holy Light|Greater Healing|Healing|Light Healing";
+        r.spell_name = "Ancient: Hallowed Light|Desperate Renewal|Pious Light|Pious Remedy|Complete Heal|Supernal Remedy|Holy Light|Greater Healing|Healing|Light Healing";
         r.preferred_gem = 1;
         r.target = TargetKind::GroupTank;
         r.combat_condition = CombatCondition::Always;
@@ -495,7 +495,7 @@ CombatProfile make_clr_profile() {
     {
         CombatSpellRule r;
         r.name = "SelfHeal";
-        r.spell_name = "Remedy|Fast Healing|Holy Light|Superior Healing|Greater Healing|Healing";
+        r.spell_name = "Desperate Renewal|Pious Remedy|Pious Light|Ancient: Hallowed Light|Remedy|Fast Healing|Holy Light|Superior Healing|Greater Healing|Healing";
         r.preferred_gem = 2;
         r.target = TargetKind::Self;
         r.combat_condition = CombatCondition::Always;
@@ -510,7 +510,7 @@ CombatProfile make_clr_profile() {
     {
         CombatSpellRule r;
         r.name = "GroupLowestHeal";
-        r.spell_name = "Remedy|Fast Healing|Holy Light|Superior Healing|Greater Healing|Healing";
+        r.spell_name = "Ancient: Hallowed Light|Desperate Renewal|Pious Remedy|Pious Light|Pious Elixir|Ethereal Elixir|Remedy|Fast Healing|Holy Light|Superior Healing|Greater Healing|Healing";
         r.preferred_gem = 2;
         r.target = TargetKind::GroupLowestHp;
         r.combat_condition = CombatCondition::Always;
@@ -519,6 +519,21 @@ CombatProfile make_clr_profile() {
         r.min_mana_pct = 8;
         r.max_range = 120.0f;
         r.cooldown_ms = 2500;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "GroupHeal";
+        r.spell_name = "Word of Vivification|Word of Replenishment|Word of Vigor|Word of Healing";
+        r.preferred_gem = 3;
+        r.target = TargetKind::Self;
+        r.combat_condition = CombatCondition::Always;
+        r.priority = 88;
+        r.target_max_hp_pct = 75;
+        r.min_mana_pct = 10;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 3000;
         r.detrimental = false;
         p.rules.push_back(std::move(r));
     }
