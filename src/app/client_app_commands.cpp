@@ -877,7 +877,8 @@ void ClientApp::tick_combat_controller() {
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
     const bool combat_or_assist_active =
-        conn_->in_combat() || last_combat_snapshot_.has_assist_target;
+        conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
+        !last_combat_snapshot_.xtarget_haters.empty();
     if ((epic_walking_corpse_id_ == 0 && epic_auto_loot_opened_corpse_id_ == 0 &&
          pending_loot_retry_corpse_id_ == 0) ||
         combat_or_assist_active) {
@@ -2631,7 +2632,8 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     }
 
     const bool combat_or_assist_active =
-        conn_->in_combat() || last_combat_snapshot_.has_assist_target;
+        conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
+        !last_combat_snapshot_.xtarget_haters.empty();
     if (last_player_moved_ || combat_or_assist_active) {
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
@@ -2664,11 +2666,81 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
 
     const auto& world = conn_->world();
     const game::Spawn* me = world.player();
-    if (!me || me->is_corpse) {
+    if (!me || me->is_corpse || me->invis_rank > 0) {
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
         return;
     }
+
+    // LootNScoot-inspired safety parameters: keep characters tight to the group,
+    // ignore corpses on other floors, and never walk near live mobs to prevent trains.
+    const float kMaxCorpseRadius = forced ? 100.0f : 65.0f;
+    constexpr float kMaxCorpseZRadius = 30.0f;
+    constexpr float kMaxLeaderCorpseRadius = 65.0f;
+    constexpr float kMaxLeaderLeashRadius = 75.0f;
+    constexpr float kMobsTooCloseCorpse = 45.0f;
+    constexpr float kMobsTooClosePath = 35.0f;
+
+    // Resolve group anchor (follow target or assist leader) if present in zone.
+    const game::Spawn* anchor = nullptr;
+    if (last_combat_snapshot_.follow_target_id != 0) {
+        if (auto ait = world.spawns.find(last_combat_snapshot_.follow_target_id);
+            ait != world.spawns.end() && !ait->second.is_corpse) {
+            anchor = &ait->second;
+        }
+    }
+    if (!anchor && combat_engine_) {
+        const auto& prof = combat_engine_->profile();
+        const std::string& leader_name = !prof.follow_target.empty() ? prof.follow_target : prof.assist_target;
+        if (!leader_name.empty() && !iequals(leader_name, conn_->character_name())) {
+            for (const auto& [sid, sp] : world.spawns) {
+                if (!sp.is_npc && !sp.is_corpse && iequals(sp.name, leader_name)) {
+                    anchor = &sp;
+                    break;
+                }
+            }
+        }
+    }
+    // If we are already far from the group anchor, catch up to the group instead of wandering off to loot.
+    if (anchor && !forced) {
+        const float dist_to_anchor = game::player_distance(&anchor->position, &me->position, 1.2f);
+        if (dist_to_anchor > kMaxLeaderLeashRadius) {
+            if (epic_walking_corpse_id_ != 0 && nav_ && nav_->has_goal()) nav_->stop("");
+            epic_walking_corpse_id_ = 0;
+            release_corpse_lock();
+            return;
+        }
+    }
+
+    auto is_live_hostile_npc = [](const game::Spawn& sp) -> bool {
+        if (!sp.is_npc || sp.is_corpse || !sp.targetable) return false;
+        if (sp.pet_owner_id != 0 || sp.summoned || sp.temp_pet || sp.mercenary) return false;
+        // Exclude non-combat utility NPCs (guildmasters 20-35, bankers 40, merchants 41, recruiters/tribute/etc. 60-70).
+        if (sp.class_id >= 20 && sp.class_id <= 70) return false;
+        return true;
+    };
+    auto is_corpse_safe = [&](const game::Spawn& corpse) -> bool {
+        if (std::abs(corpse.position.z - me->position.z) > kMaxCorpseZRadius) return false;
+        if (anchor && !forced) {
+            if (std::abs(corpse.position.z - anchor->position.z) > kMaxCorpseZRadius) return false;
+            if (game::player_distance(&corpse.position, &anchor->position, 1.2f) > kMaxLeaderCorpseRadius) {
+                return false;
+            }
+        }
+        const glm::vec3 mid = (me->position + corpse.position) * 0.5f;
+        for (const auto& [osid, osp] : world.spawns) {
+            if (!is_live_hostile_npc(osp)) continue;
+            if (std::abs(osp.position.z - corpse.position.z) <= 35.0f &&
+                game::player_distance(&osp.position, &corpse.position, 1.2f) < kMobsTooCloseCorpse) {
+                return false;
+            }
+            if (std::abs(osp.position.z - mid.z) <= 35.0f &&
+                game::player_distance(&osp.position, &mid, 1.2f) < kMobsTooClosePath) {
+                return false;
+            }
+        }
+        return true;
+    };
 
     // Prune stale first-seen / retry entries for despawned corpses.
     for (auto it = corpse_first_seen_ms_.begin(); it != corpse_first_seen_ms_.end();) {
@@ -2684,23 +2756,24 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         forced ? 0ULL : (static_cast<std::uint64_t>(std::hash<std::string>{}(conn_->character_name()) % 24) * 350ULL);
 
     std::uint32_t best_id = 0;
-    float best_dist = 250.0f;
+    float best_dist = kMaxCorpseRadius;
     float best_max_reach = 14.0f;
     for (const auto& [sid, sp] : world.spawns) {
         if (!sp.is_corpse || !sp.is_npc) continue;
         if (recently_looted_corpses_.contains(sid)) continue;
         if (corpse_busy_until_ms_.contains(sid)) continue;
         if (peer_corpse_locked_until_ms_.contains(sid)) continue;
+        const float dist = game::player_distance(&sp.position, &me->position, 1.2f);
+        if (dist >= best_dist) continue;
+        if (!is_corpse_safe(sp)) continue;
         const auto [seen_it, inserted] = corpse_first_seen_ms_.emplace(sid, now_ms);
         if (now_ms < seen_it->second + stagger_ms) continue;
-        const float dist = game::player_distance(&sp.position, &me->position, 1.2f);
-        if (dist < best_dist) {
-            best_dist = dist;
-            best_id = sid;
-            best_max_reach = sp.heights.avatar_height * 1.6f + 12.0f;
-        }
+        best_dist = dist;
+        best_id = sid;
+        best_max_reach = sp.heights.avatar_height * 1.6f + 12.0f;
     }
     if (best_id == 0) {
+        if (epic_walking_corpse_id_ != 0 && nav_ && nav_->has_goal()) nav_->stop("");
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
         return;
