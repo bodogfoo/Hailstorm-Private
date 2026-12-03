@@ -1819,6 +1819,9 @@ public:
     // (LootNoDrop, game/item_options.h); a stack on someone else's corpse asks how many (quantity_request(),
     // Shift / Ctrl as the quantity dialog takes them).
     void loot_item(std::int16_t corpse_slot, bool auto_loot, bool shift = false, bool ctrl = false);
+    // Direct auto-loot for programmatic looting (epic/gem/chest/upgrade): bypasses
+    // NO DROP confirmation and stack quantity popups and sends OP_LootItem immediately.
+    void auto_loot_item_confirmed(std::int16_t corpse_slot);
     // The Loot All button: asks first with LootAllConfirm (not on the player's own corpse), then CLootWnd::LootAll.
     void loot_all();
     void end_loot();

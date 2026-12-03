@@ -1180,6 +1180,14 @@ void GameConnection::loot_item_after_warning(std::int16_t corpse_slot, bool auto
     send_loot_item(corpse_slot, auto_loot);
 }
 
+void GameConnection::auto_loot_item_confirmed(std::int16_t corpse_slot) {
+    if (!loot_ || !loot_->open) return;
+    auto it = loot_->items.find(corpse_slot);
+    if (it == loot_->items.end()) return;
+    const std::uint32_t qty = it->second.stack_count > 1 ? it->second.stack_count : 0;
+    send_loot_item(corpse_slot, true, qty);
+}
+
 void GameConnection::send_loot_item(std::int16_t corpse_slot, bool auto_loot, std::uint32_t quantity) {
     if (!loot_ || !loot_->open) return;
     LootItem l;
