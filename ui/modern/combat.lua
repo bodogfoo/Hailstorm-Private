@@ -54,6 +54,8 @@ local ACK_COLORS = {
 
 local assistInput = ""
 local followInput = ""
+local lootFilterInput = ""
+local lootOnlyLoots = false
 local syncedChar = ""
 local lastStatusFollow = ""
 local lastMsg = ""
@@ -613,6 +615,83 @@ local function drawLogTab(st, s)
   end
 end
 
+local function drawLootDecisionsTab(s)
+  local diags = (API.epic and API.epic.Audit and API.epic.Audit()) or {}
+  if ui.SmallButton("Clear##lootDecClr") then
+    if API.epic and API.epic.Do then API.epic.Do("clear_diagnostics") end
+  end
+  ui.SameLine()
+  local valOnly, chOnly = ui.Checkbox("Looted Only##lootDecOnly", lootOnlyLoots)
+  if chOnly then lootOnlyLoots = valOnly end
+  ui.SameLine()
+  ui.SetNextItemWidth(180 * s)
+  lootFilterInput = ui.InputTextWithHint("##lootDecFilt", "Filter char / item / reason...", lootFilterInput, 64) or ""
+
+  local needle = string.lower(lootFilterInput or "")
+  local filtered = {}
+  for i = #diags, 1, -1 do
+    local d = diags[i]
+    local dec = d.decision or ""
+    local isLoot = (string.sub(dec, 1, 4) == "Loot")
+    if (not lootOnlyLoots) or isLoot then
+      if needle == "" then
+        filtered[#filtered + 1] = d
+      else
+        local hay = string.lower(
+          (d.character or "") .. " " .. (d.classShort or "") .. " " ..
+          (d.itemName or "") .. " " .. dec .. " " ..
+          (d.recipient or "") .. " " .. (d.reason or "")
+        )
+        if string.find(hay, needle, 1, true) then
+          filtered[#filtered + 1] = d
+        end
+      end
+    end
+  end
+
+  ui.SameLine()
+  colored(C.muted, string.format("Showing %d of %d decisions (all connected clients)", #filtered, #diags))
+  ui.Separator()
+
+  local tflags = ui.TableFlags.RowBg | ui.TableFlags.BordersInnerV | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp
+  if ui.BeginTable("##lootDecisionsTbl", 6, tflags, 0, 0) then
+    ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthFixed, 125 * s)
+    ui.TableSetupColumn("Item", ui.TableColumnFlags.WidthFixed, 175 * s)
+    ui.TableSetupColumn("Decision", ui.TableColumnFlags.WidthFixed, 155 * s)
+    ui.TableSetupColumn("Recipient", ui.TableColumnFlags.WidthFixed, 95 * s)
+    ui.TableSetupColumn("Mode", ui.TableColumnFlags.WidthFixed, 48 * s)
+    ui.TableSetupColumn("Reason", ui.TableColumnFlags.WidthStretch, 1.5)
+    ui.TableHeadersRow()
+    for _, d in ipairs(filtered) do
+      local dec = d.decision or "-"
+      local decColor = C.muted
+      if string.sub(dec, 1, 4) == "Loot" then
+        decColor = C.good
+      elseif string.find(dec, "Manual", 1, true) or string.find(dec, "Defer", 1, true) then
+        decColor = C.gold
+      end
+      local who = (d.character and d.character ~= "") and d.character or "-"
+      if d.classShort and d.classShort ~= "" then
+        who = who .. " (" .. d.classShort .. ")"
+      end
+      ui.TableNextRow()
+      ui.TableNextColumn()
+      colored(C.text, who)
+      ui.TableNextColumn()
+      colored(C.text, d.itemName or "-")
+      ui.TableNextColumn()
+      colored(decColor, dec)
+      ui.TableNextColumn()
+      colored(C.good, (d.recipient and d.recipient ~= "") and d.recipient or "-")
+      ui.TableNextColumn()
+      colored(d.dryRun and C.gold or C.muted, d.dryRun and "DRY" or "LIVE")
+      ui.TableNextColumn()
+      colored(C.muted, d.reason or "-")
+    end
+    ui.EndTable()
+  end
+end
+
 local function drawWindow(x, y, w, h, s)
   local st = API.combat.Status()
   if not st or not st.available then
@@ -772,6 +851,10 @@ local function drawWindow(x, y, w, h, s)
     end
     if ui.BeginTabItem("Transitions & Log") then
       drawLogTab(st, s)
+      ui.EndTabItem()
+    end
+    if ui.BeginTabItem("Loot Decisions") then
+      drawLootDecisionsTab(s)
       ui.EndTabItem()
     end
     if ui.BeginTabItem("Special Functions") then

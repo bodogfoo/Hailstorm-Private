@@ -110,6 +110,8 @@ bool ClientApp::right_click_spawn(std::uint32_t id) {
         return true;
     }
     if (!sp.is_corpse) return false;
+    epic_auto_loot_opened_corpse_id_ = 0;
+    pending_loot_retry_corpse_id_ = 0;
     if (const auto& sess = conn_->loot_session(); sess && !sess->open) {
         conn_->end_loot();
     }

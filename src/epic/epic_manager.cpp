@@ -15,7 +15,7 @@
 namespace hailstone::epic {
 namespace {
 
-constexpr std::size_t kMaxDiagnosticEntries = 200;
+constexpr std::size_t kMaxDiagnosticEntries = 500;
 
 struct ScopedDbFileLock {
 #ifndef _WIN32
@@ -482,6 +482,34 @@ std::vector<LootDecisionEngine::ItemNeedSummary> EpicManager::item_needs_snapsho
 std::vector<EpicDiagnosticEntry> EpicManager::diagnostics_snapshot() const {
     std::lock_guard<std::mutex> lock(mu_);
     return {diagnostics_.begin(), diagnostics_.end()};
+}
+
+void EpicManager::record_loot_decision(EpicDiagnosticEntry entry, bool log_to_file) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (log_to_file) {
+        record_diagnostic(std::move(entry));
+        return;
+    }
+    diagnostics_.push_back(std::move(entry));
+    while (diagnostics_.size() > kMaxDiagnosticEntries) {
+        diagnostics_.pop_front();
+    }
+}
+
+bool EpicManager::update_last_diagnostic(std::string_view character, std::uint32_t item_id,
+                                         LootDecisionOutcome outcome, std::string_view recipient,
+                                         std::string_view reason) {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = diagnostics_.rbegin(); it != diagnostics_.rend(); ++it) {
+        if (it->item_id == item_id && iequals(it->character, character)) {
+            it->decision = outcome;
+            it->recipient = std::string(recipient);
+            it->reason = std::string(reason);
+            it->success = (outcome != LootDecisionOutcome::ManualReviewRequired);
+            return true;
+        }
+    }
+    return false;
 }
 
 void EpicManager::clear_diagnostics() {

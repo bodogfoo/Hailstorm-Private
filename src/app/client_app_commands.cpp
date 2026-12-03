@@ -1206,6 +1206,44 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         return ack;
     }
 
+    if (verb == "/epic_diag") {
+        if (epic_manager_) {
+            // Format: ts|char|class|item_id|outcome_int|dry_run|recipient|item_name|reason
+            std::vector<std::string_view> parts;
+            std::size_t pos = 0;
+            while (pos <= rest.size() && parts.size() < 8) {
+                const std::size_t bar = rest.find('|', pos);
+                if (bar == std::string_view::npos) break;
+                parts.push_back(rest.substr(pos, bar - pos));
+                pos = bar + 1;
+            }
+            if (parts.size() == 8 && pos <= rest.size()) {
+                parts.push_back(rest.substr(pos));
+                epic::EpicDiagnosticEntry diag;
+                try { diag.timestamp_ms = std::stoull(std::string(parts[0])); } catch (...) {}
+                diag.character = std::string(parts[1]);
+                diag.class_short = std::string(parts[2]);
+                try { diag.item_id = static_cast<std::uint32_t>(std::stoul(std::string(parts[3]))); } catch (...) {}
+                try {
+                    const unsigned long ov = std::stoul(std::string(parts[4]));
+                    if (ov <= static_cast<unsigned long>(epic::LootDecisionOutcome::NeverLoot)) {
+                        diag.decision = static_cast<epic::LootDecisionOutcome>(ov);
+                    }
+                } catch (...) {}
+                diag.dry_run = (parts[5] == "1");
+                diag.recipient = std::string(parts[6]);
+                diag.item_name = std::string(parts[7]);
+                diag.reason = std::string(parts[8]);
+                diag.source = epic::SignalSource::PeerBus;
+                diag.success = (diag.decision != epic::LootDecisionOutcome::ManualReviewRequired);
+                epic_manager_->record_loot_decision(std::move(diag), false);
+            }
+        }
+        ack.ok = true;
+        ack.message = "recorded";
+        return ack;
+    }
+
     if (verb == "/epic" || verb == "/epicloot") {
         run_slash_epic(rest);
         ack.ok = true;
@@ -2268,9 +2306,20 @@ void ClientApp::evaluate_epic_loot_session() {
     game::mechanics::CharacterSheet cmp_scratch;
     const game::mechanics::Character* me_char = stats_ui_ ? stats_ui_->character() : nullptr;
 
+    auto sanitize_diag = [](std::string_view sv) {
+        std::string out(sv);
+        for (char& ch : out) {
+            if (ch == '|' || ch == '\r' || ch == '\n') ch = ' ';
+        }
+        return out;
+    };
+
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
+        epic::LootDecisionOutcome final_outcome = dec.outcome;
+        std::string final_recipient = dec.recipient;
+        std::string final_reason = dec.reason;
         bool should_loot = !dec.dry_run &&
             (dec.outcome == epic::LootDecisionOutcome::LootForCharacter ||
              (dec.outcome == epic::LootDecisionOutcome::LootAndAssignLater && !dec.requires_confirmation));
@@ -2281,6 +2330,11 @@ void ClientApp::evaluate_epic_loot_session() {
             if (!lore_owned) {
                 if (epic::is_gem_or_diamond(item)) {
                     should_loot = true;
+                    final_outcome = epic::LootDecisionOutcome::LootForCharacter;
+                    final_recipient = ctx.looter_character;
+                    final_reason = "Loot gem/diamond";
+                    epic_manager_->update_last_diagnostic(ctx.looter_character, item.id,
+                                                          final_outcome, final_recipient, final_reason);
                     log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot gem/diamond\"",
                               ctx.looter_character, ctx.looter_class, item.id, item.name);
                 } else if (item.equip_slots != 0 && me_char != nullptr) {
@@ -2290,6 +2344,11 @@ void ClientApp::evaluate_epic_loot_session() {
                         if (best.verdict == game::Verdict::Upgrade ||
                             (best.verdict == game::Verdict::Mixed && best.score > 0.0)) {
                             should_loot = true;
+                            final_outcome = epic::LootDecisionOutcome::LootForCharacter;
+                            final_recipient = ctx.looter_character;
+                            final_reason = std::format("Loot gear upgrade (slot {}, +{:.1f})", best.slot, best.score);
+                            epic_manager_->update_last_diagnostic(ctx.looter_character, item.id,
+                                                                  final_outcome, final_recipient, final_reason);
                             log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" "
                                       "decision=\"Loot gear upgrade\" slot={} score={:.1f}",
                                       ctx.looter_character, ctx.looter_class, item.id, item.name,
@@ -2298,6 +2357,21 @@ void ClientApp::evaluate_epic_loot_session() {
                     }
                 }
             }
+        }
+        if (bus_.connected()) {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::AllExceptSelf;
+            pkt.command = std::format("/epic_diag {}|{}|{}|{}|{}|{}|{}|{}|{}",
+                                      ctx.now_ms,
+                                      sanitize_diag(ctx.looter_character),
+                                      sanitize_diag(ctx.looter_class),
+                                      item.id,
+                                      static_cast<unsigned>(final_outcome),
+                                      dec.dry_run ? 1 : 0,
+                                      sanitize_diag(final_recipient),
+                                      sanitize_diag(item.name),
+                                      sanitize_diag(final_reason));
+            bus_.send_command(std::move(pkt));
         }
         if (should_loot) {
             conn_->loot_item(slot, true);
@@ -2433,7 +2507,11 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     if (sess && !sess->open) {
         // An OP_LootRequest is currently in flight; wait for the server to open
         // or refuse it before walking to or requesting another corpse.
-        if (last_epic_loot_attempt_ms_ != 0 && (now_ms - last_epic_loot_attempt_ms_) >= 4000) {
+        // Only time out requests that auto-loot itself initiated; never abort a
+        // manual right-click OP_LootRequest that is still waiting for the server.
+        if (epic_auto_loot_opened_corpse_id_ != 0 &&
+            sess->corpse_id == epic_auto_loot_opened_corpse_id_ &&
+            last_epic_loot_attempt_ms_ != 0 && (now_ms - last_epic_loot_attempt_ms_) >= 4000) {
             conn_->end_loot();
             epic_auto_loot_opened_corpse_id_ = 0;
         }

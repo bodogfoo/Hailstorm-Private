@@ -81,6 +81,10 @@ public:
     std::vector<EpicDefinition> definitions_snapshot() const;
     std::vector<LootDecisionEngine::ItemNeedSummary> item_needs_snapshot() const;
     std::vector<EpicDiagnosticEntry> diagnostics_snapshot() const;
+    void record_loot_decision(EpicDiagnosticEntry entry, bool log_to_file = true);
+    bool update_last_diagnostic(std::string_view character, std::uint32_t item_id,
+                                LootDecisionOutcome outcome, std::string_view recipient,
+                                std::string_view reason);
     void clear_diagnostics();
 
 private:
