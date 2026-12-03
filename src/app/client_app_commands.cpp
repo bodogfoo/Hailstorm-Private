@@ -1205,25 +1205,40 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
     }
 
     if (verb == "/epic_corpse_lock" || verb == "/epic_corpse_unlock" || verb == "/epic_corpse_empty") {
+        std::string_view arg_rest = rest;
+        const std::string_view cid_tok = game::next_cmd_arg(arg_rest);
+        const std::string_view owner_tok = trim(arg_rest);
         std::uint32_t cid = 0;
-        try { cid = static_cast<std::uint32_t>(std::stoul(std::string(rest))); } catch (...) {}
+        try { cid = static_cast<std::uint32_t>(std::stoul(std::string(cid_tok))); } catch (...) {}
         if (cid != 0) {
             const auto now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+            const std::string my_name = conn_ ? conn_->character_name() : "";
             if (verb == "/epic_corpse_lock") {
-                peer_corpse_locked_until_ms_[cid] = now_ms + 8000;
-                if (epic_walking_corpse_id_ == cid && epic_auto_loot_opened_corpse_id_ != cid) {
-                    epic_walking_corpse_id_ = 0;
-                    if (nav_ && nav_->has_goal()) nav_->stop("Peer claimed corpse");
+                const bool i_hold_lock = (epic_locked_corpse_id_ == cid || epic_auto_loot_opened_corpse_id_ == cid);
+                // Deterministic tie-breaker: if two clients race on the exact same tick,
+                // only the lexicographically larger name yields, and it never broadcasts unlock.
+                const bool peer_wins = !i_hold_lock ||
+                    (epic_auto_loot_opened_corpse_id_ != cid && !owner_tok.empty() && owner_tok < my_name);
+                if (peer_wins) {
+                    peer_corpse_locked_until_ms_[cid] = now_ms + 8000;
+                    if (epic_locked_corpse_id_ == cid) epic_locked_corpse_id_ = 0;
+                    if (epic_walking_corpse_id_ == cid && epic_auto_loot_opened_corpse_id_ != cid) {
+                        epic_walking_corpse_id_ = 0;
+                        if (nav_ && nav_->has_goal()) nav_->stop("");
+                    }
                 }
             } else if (verb == "/epic_corpse_unlock") {
                 peer_corpse_locked_until_ms_.erase(cid);
+                // Re-stagger remaining peers so all 23 do not race on the same tick.
+                corpse_first_seen_ms_[cid] = now_ms;
             } else if (verb == "/epic_corpse_empty") {
                 peer_corpse_locked_until_ms_.erase(cid);
                 recently_looted_corpses_[cid] = now_ms;
                 corpse_busy_until_ms_.erase(cid);
+                if (epic_locked_corpse_id_ == cid) epic_locked_corpse_id_ = 0;
                 if (epic_walking_corpse_id_ == cid && epic_auto_loot_opened_corpse_id_ != cid) {
                     epic_walking_corpse_id_ = 0;
-                    if (nav_ && nav_->has_goal()) nav_->stop("Corpse emptied by peer");
+                    if (nav_ && nav_->has_goal()) nav_->stop("");
                 }
             }
         }
@@ -2545,7 +2560,11 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         if (cid == 0 || !bus_.connected()) return;
         ipc::CommandPacket pkt;
         pkt.scope = ipc::CommandScope::AllExceptSelf;
-        pkt.command = std::format("{} {}", cmd_name, cid);
+        if (cmd_name == "/epic_corpse_lock") {
+            pkt.command = std::format("{} {} {}", cmd_name, cid, conn_->character_name());
+        } else {
+            pkt.command = std::format("{} {}", cmd_name, cid);
+        }
         bus_.send_command(std::move(pkt));
     };
     auto release_corpse_lock = [&]() {
