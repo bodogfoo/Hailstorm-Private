@@ -479,3 +479,28 @@ TEST_CASE("Epic: is_gem_or_diamond matches diamonds and gems but not equippable 
     stud.equip_slots = (1u << 1); // ear slot -> gear, not a gem
     CHECK_FALSE(is_gem_or_diamond(stud));
 }
+
+TEST_CASE("Epic: is_lootable_chest matches chests (item or container) but not chest armor") {
+    net::Item a_chest;
+    a_chest.name = "A Chest";
+    a_chest.no_rent = 255;
+    CHECK(is_lootable_chest(a_chest));
+
+    net::Item container_chest;
+    container_chest.name = "Treasure Chest";
+    container_chest.no_rent = 255;
+    container_chest.item_class = 1;
+    container_chest.bag_slots = 8;
+    CHECK(is_lootable_chest(container_chest));
+
+    net::Item chestplate;
+    chestplate.name = "Dakkamor's Chestplate of the Divine";
+    chestplate.no_rent = 255;
+    chestplate.equip_slots = (1u << 17);
+    CHECK_FALSE(is_lootable_chest(chestplate));
+
+    net::Item chestmail;
+    chestmail.name = "Bloodlink Chestmail";
+    chestmail.no_rent = 255;
+    CHECK_FALSE(is_lootable_chest(chestmail));
+}

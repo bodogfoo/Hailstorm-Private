@@ -117,6 +117,28 @@ bool is_gem_or_diamond(const net::Item& item) {
     return false;
 }
 
+bool is_lootable_chest(const net::Item& item) {
+    if (item.equip_slots != 0 || item.no_rent == 0) {
+        return false;
+    }
+    std::string low(item.name);
+    for (char& ch : low) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    auto has_word = [&](std::string_view word) {
+        std::size_t pos = 0;
+        while ((pos = low.find(word, pos)) != std::string::npos) {
+            const bool left_ok = (pos == 0) || !std::isalpha(static_cast<unsigned char>(low[pos - 1]));
+            const std::size_t end = pos + word.size();
+            const bool right_ok = (end == low.size()) || !std::isalpha(static_cast<unsigned char>(low[end]));
+            if (left_ok && right_ok) return true;
+            pos = end;
+        }
+        return false;
+    };
+    return has_word("chest") || has_word("coffer") || has_word("strongbox");
+}
+
 LootDecision LootDecisionEngine::evaluate(const LootCandidate& item,
                                           const LootEvaluationContext& ctx,
                                           const std::vector<CharacterEpicProfile>& profiles,

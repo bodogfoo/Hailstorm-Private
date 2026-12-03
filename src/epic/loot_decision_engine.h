@@ -36,6 +36,9 @@ LootCandidate candidate_from_net_item(std::uint32_t corpse_id, std::int16_t corp
 // True for non-equippable, non-container common diamonds and gems.
 bool is_gem_or_diamond(const net::Item& item);
 
+// True for non-equippable loot chests (e.g. "A Chest", "Treasure Chest"), excluding chest armor.
+bool is_lootable_chest(const net::Item& item);
+
 struct PeerAvailability {
     std::string server;
     std::string character;

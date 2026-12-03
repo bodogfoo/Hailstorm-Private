@@ -2378,6 +2378,15 @@ void ClientApp::evaluate_epic_loot_session() {
                                                           final_outcome, final_recipient, final_reason);
                     log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot gem/diamond\"",
                               ctx.looter_character, ctx.looter_class, item.id, item.name);
+                } else if (epic::is_lootable_chest(item)) {
+                    should_loot = true;
+                    final_outcome = epic::LootDecisionOutcome::LootForCharacter;
+                    final_recipient = ctx.looter_character;
+                    final_reason = "Loot chest";
+                    epic_manager_->update_last_diagnostic(ctx.looter_character, item.id,
+                                                          final_outcome, final_recipient, final_reason);
+                    log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot chest\"",
+                              ctx.looter_character, ctx.looter_class, item.id, item.name);
                 } else if (item.equip_slots != 0 && me_char != nullptr) {
                     if (auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
                         cmp && cmp->usable && !cmp->slots.empty()) {
