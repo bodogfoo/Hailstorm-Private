@@ -1822,6 +1822,10 @@ public:
     // Direct auto-loot for programmatic looting (epic/gem/chest/upgrade): bypasses
     // NO DROP confirmation and stack quantity popups and sends OP_LootItem immediately.
     void auto_loot_item_confirmed(std::int16_t corpse_slot);
+    // Sequential confirmed auto-loot for one or more corpse slots: sends one OP_LootItem
+    // at a time and advances on each server confirmation reply.
+    void auto_loot_slots_confirmed(const std::vector<std::int16_t>& corpse_slots);
+    bool auto_loot_in_progress() const { return loot_ && (loot_->pending_requests != 0 || !loot_all_queue_.empty()); }
     // The Loot All button: asks first with LootAllConfirm (not on the player's own corpse), then CLootWnd::LootAll.
     void loot_all();
     void end_loot();

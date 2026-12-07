@@ -365,16 +365,25 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
                 loot_close_on_complete_ = false;
                 system(1370, {}, 0x111);
             } else if (auto it = loot_->items.find(static_cast<std::int16_t>(slot)); it != loot_->items.end()) {
+                const std::string looted_name = it->second.name;
                 auto count = static_cast<std::int32_t>(l->unknown16);
                 auto stack = static_cast<std::int32_t>(it->second.stack_count);
                 if (stack > 1 && count > 0 && count < stack) it->second.stack_count = static_cast<std::uint32_t>(stack - count);
                 else loot_->items.erase(it);
+                log::info("loot: confirmed looted \"{}\" from corpse {} (slot {})", looted_name, loot_->corpse_id, slot);
+                if (l->auto_loot > 0) {
+                    show_chat("Auto-looted: " + looted_name, 15);
+                }
             }
             if (extension_loot_all_) { continue_extension_loot_all(); break; }
             if (!loot_all_queue_.empty()) {
                 std::int16_t next = loot_all_queue_.front();
                 loot_all_queue_.pop_front();
-                send_loot_item(next, true);
+                std::uint32_t next_qty = 0;
+                if (auto nit = loot_->items.find(next); nit != loot_->items.end() && nit->second.stack_count > 1) {
+                    next_qty = nit->second.stack_count;
+                }
+                send_loot_item(next, true, next_qty);
                 break;
             }
             // The last answer of a Loot All closes the window (bCloseOnComplete, unless a no-drop question is open).
@@ -1186,6 +1195,23 @@ void GameConnection::auto_loot_item_confirmed(std::int16_t corpse_slot) {
     if (it == loot_->items.end()) return;
     const std::uint32_t qty = it->second.stack_count > 1 ? it->second.stack_count : 0;
     send_loot_item(corpse_slot, true, qty);
+}
+
+void GameConnection::auto_loot_slots_confirmed(const std::vector<std::int16_t>& corpse_slots) {
+    if (!loot_ || !loot_->open || corpse_slots.empty()) return;
+    std::vector<std::int16_t> valid;
+    valid.reserve(corpse_slots.size());
+    for (std::int16_t slot : corpse_slots) {
+        if (loot_->items.contains(slot)) valid.push_back(slot);
+    }
+    if (valid.empty()) return;
+    const bool busy = (loot_->pending_requests != 0);
+    for (std::size_t i = busy ? 0 : 1; i < valid.size(); ++i) {
+        loot_all_queue_.push_back(valid[i]);
+    }
+    if (!busy) {
+        auto_loot_item_confirmed(valid.front());
+    }
 }
 
 void GameConnection::send_loot_item(std::int16_t corpse_slot, bool auto_loot, std::uint32_t quantity) {

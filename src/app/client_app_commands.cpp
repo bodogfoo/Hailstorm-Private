@@ -2356,6 +2356,7 @@ void ClientApp::evaluate_epic_loot_session() {
         return out;
     };
 
+    std::vector<std::int16_t> slots_to_loot;
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
@@ -2425,10 +2426,12 @@ void ClientApp::evaluate_epic_loot_session() {
             bus_.send_command(std::move(pkt));
         }
         if (should_loot) {
-            conn_->auto_loot_item_confirmed(slot);
+            slots_to_loot.push_back(slot);
             epic_manager_->mark_slot_looted(sess->corpse_id, slot, ctx.looter_character);
-            conn_->show_chat("Auto-looted: " + item.name, 15);
         }
+    }
+    if (!slots_to_loot.empty()) {
+        conn_->auto_loot_slots_confirmed(slots_to_loot);
     }
 }
 
@@ -2606,7 +2609,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
             evaluate_epic_loot_session();
             recently_looted_corpses_[sess->corpse_id] = now_ms;
         } else if (sess->complete && sess->corpse_id == last_evaluated_epic_corpse_id_ &&
-                   sess->corpse_id == epic_auto_loot_opened_corpse_id_ && sess->pending_requests == 0) {
+                   sess->corpse_id == epic_auto_loot_opened_corpse_id_ && !conn_->auto_loot_in_progress()) {
             const std::uint32_t done_cid = sess->corpse_id;
             const bool corpse_empty = sess->items.empty();
             conn_->end_loot();

@@ -99,16 +99,20 @@ int ClientApp::run() {
             }
             conn_->set_game_steps(std::move(steps));
 
-            // Accept only server offers that are intended for the multibox
-            // group: resurrection and translocation. Keep loot, trade,
-            // purchases, destruction, and task dialogs manual.
+            // Accept server/client offers intended for multiboxing: resurrection,
+            // translocation, and loot confirmation dialogs (NO DROP / Loot All).
+            // Keep trade, purchases, destruction, and task dialogs manual.
             const bool auto_rez = config_.get_bool("login.auto_accept_rez", true);
             const bool auto_translocate = config_.get_bool("login.auto_accept_translocate", true);
-            if (auto_rez || auto_translocate) {
+            const bool auto_loot_confirm = config_.get_bool("login.auto_accept_loot_confirm", true);
+            if (auto_rez || auto_translocate || auto_loot_confirm) {
                 const auto confirmation = conn_->confirmation();
                 const bool accept = confirmation &&
                     ((auto_rez && confirmation->id == net::kConfirmRezz) ||
-                     (auto_translocate && confirmation->id == net::kConfirmTranslocate));
+                     (auto_translocate && confirmation->id == net::kConfirmTranslocate) ||
+                     (auto_loot_confirm &&
+                      (confirmation->id == net::kConfirmLootNoDrop ||
+                       confirmation->id == net::kConfirmLootAll)));
                 if (accept) {
                     conn_->answer_confirmation(true);
                 }
