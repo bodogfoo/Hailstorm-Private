@@ -269,7 +269,9 @@ LootDecision LootDecisionEngine::evaluate(const LootCandidate& item,
                 if (owned >= req.quantity) continue;
                 if (item.lore && owned > 0) continue;
 
-                const bool is_active = iequals(prof.current_stage_id, st.stage_id);
+                const bool is_active = iequals(prof.current_stage_id, st.stage_id) ||
+                                       prof.state == EpicProgressState::NotStarted ||
+                                       iequals(st.stage_id, "pages_1_10");
                 if (only_active && !is_active) continue;
                 if (!is_active && !allow_future) continue;
 
@@ -340,32 +342,42 @@ LootDecision LootDecisionEngine::evaluate(const LootCandidate& item,
     }
 
     std::sort(needs.begin(), needs.end(), [&](const CandidateNeed& a, const CandidateNeed& b) {
+        const bool a_looter = iequals(a.character, ctx.looter_character);
+        const bool b_looter = iequals(b.character, ctx.looter_character);
         switch (policy.conflict_rule) {
         case ConflictResolutionRule::ActiveStageFirst:
             if (a.is_active_stage != b.is_active_stage) return a.is_active_stage > b.is_active_stage;
             if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
-            return a.missing_qty > b.missing_qty;
+            if (a.missing_qty != b.missing_qty) return a.missing_qty > b.missing_qty;
+            return a_looter > b_looter;
         case ConflictResolutionRule::HighestPriorityCharacter:
             if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
-            return a.is_active_stage > b.is_active_stage;
+            if (a.is_active_stage != b.is_active_stage) return a.is_active_stage > b.is_active_stage;
+            return a_looter > b_looter;
         case ConflictResolutionRule::MainCharacterFirst: {
             const bool a_main = !policy.main_character.empty() && iequals(a.character, policy.main_character);
             const bool b_main = !policy.main_character.empty() && iequals(b.character, policy.main_character);
             if (a_main != b_main) return a_main > b_main;
-            return a.effective_priority > b.effective_priority;
+            if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+            return a_looter > b_looter;
         }
         case ConflictResolutionRule::HighestStageProgress:
             if (a.stage_order != b.stage_order) return a.stage_order > b.stage_order;
-            return a.effective_priority > b.effective_priority;
+            if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+            return a_looter > b_looter;
         case ConflictResolutionRule::GroupPriorityThenCharacter:
             if (a.in_same_group != b.in_same_group) return a.in_same_group > b.in_same_group;
-            return a.effective_priority > b.effective_priority;
+            if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+            return a_looter > b_looter;
         case ConflictResolutionRule::ClassPriority:
-            return a.effective_priority > b.effective_priority;
+            if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+            return a_looter > b_looter;
         case ConflictResolutionRule::ManualApproval:
-            return a.effective_priority > b.effective_priority;
+            if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+            return a_looter > b_looter;
         }
-        return a.effective_priority > b.effective_priority;
+        if (a.effective_priority != b.effective_priority) return a.effective_priority > b.effective_priority;
+        return a_looter > b_looter;
     });
 
     const CandidateNeed& winner = needs.front();

@@ -886,6 +886,7 @@ void ClientApp::tick_combat_controller() {
     }
     tick_epic_auto_loot(now_ms);
     tick_auto_equip_armor(now_ms);
+    tick_auto_aa_spend(now_ms);
 }
 
 bool ClientApp::handle_combat_command(std::string_view action, std::string_view arg,
@@ -1432,6 +1433,13 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         run_slash_epic(rest);
         ack.ok = true;
         ack.message = "epic command dispatched";
+        return ack;
+    }
+
+    if (verb == "/autoaa") {
+        run_slash_auto_aa(rest);
+        ack.ok = true;
+        ack.message = "autoaa command dispatched";
         return ack;
     }
 
@@ -3099,6 +3107,137 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
             conn_->click_slot(src_slot);
             return;
         }
+    }
+}
+
+void ClientApp::tick_auto_aa_spend(std::uint64_t now_ms) {
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame) return;
+    if (!auto_aa_initialized_) {
+        auto_aa_initialized_ = true;
+        auto_aa_enabled_ = config_.get_bool("login.auto_aa_spend", true);
+    }
+    if (!auto_aa_enabled_) return;
+
+    const auto& aa = conn_->alt_adv();
+    if (aa.points == 0 || aa.table.empty()) return;
+
+    // Only spend AAs out of combat, while alive, and not mid-loot.
+    if (conn_->in_combat() || !last_combat_snapshot_.xtarget_haters.empty()) return;
+    if (conn_->loot_session()) return;
+    if (const auto* me = conn_->world().player(); !me || me->is_corpse) return;
+
+    const std::uint64_t interval_ms = auto_aa_stale_count_ >= 3 ? 15000ULL : 2000ULL;
+    if (last_auto_aa_attempt_ms_ != 0 && (now_ms - last_auto_aa_attempt_ms_) < interval_ms) return;
+
+    // Track whether the previous purchase succeeded so we back off if the server ignores a rank.
+    if (last_auto_aa_rank_id_ != 0) {
+        if (aa.points < last_auto_aa_points_before_ || aa.has(last_auto_aa_rank_id_)) {
+            auto_aa_stale_count_ = 0;
+        } else {
+            if (auto_aa_stale_count_ < 10) ++auto_aa_stale_count_;
+        }
+        last_auto_aa_rank_id_ = 0;
+    }
+
+    auto tab_priority = [](std::int32_t type) -> int {
+        switch (type) {
+        case 2: return 0; // Archetype
+        case 3: return 1; // Class
+        case 1: return 2; // General
+        case 4: return 3; // Special
+        default: return 4;
+        }
+    };
+
+    const game::AltAbility* best = nullptr;
+    for (const auto& [rank_id, ab] : aa.table) {
+        if (ab.cost <= 0 || static_cast<std::uint32_t>(ab.cost) > aa.points) continue;
+        if (ab.monster_only() || ab.grant_only != 0) continue;
+        if (!conn_->aa_can_train(rank_id)) continue;
+        if (!best) {
+            best = &ab;
+            continue;
+        }
+        const auto key_of = [&](const game::AltAbility& x) {
+            return std::tuple<int, int, std::int32_t, std::int32_t, std::uint32_t>(
+                x.activated() ? 1 : 0, // Passives first
+                tab_priority(x.type),
+                x.cost,
+                x.rank,
+                x.id);
+        };
+        if (key_of(ab) < key_of(*best)) {
+            best = &ab;
+        }
+    }
+    if (!best) {
+        last_auto_aa_attempt_ms_ = now_ms;
+        if (auto_aa_stale_count_ < 3) auto_aa_stale_count_ = 3;
+        return;
+    }
+
+    last_auto_aa_attempt_ms_ = now_ms;
+    last_auto_aa_points_before_ = aa.points;
+    last_auto_aa_rank_id_ = best->id;
+    const std::string aa_name = conn_->aa_display_name(*best);
+    if (conn_->aa_train(best->id, false)) {
+        const std::uint32_t est_left = aa.points >= static_cast<std::uint32_t>(best->cost)
+            ? (aa.points - static_cast<std::uint32_t>(best->cost)) : 0;
+        log::info("[auto_aa] char={} trained \"{}\" (id={} rank={}/{} cost={} est_left={})",
+                  conn_->character_name(), aa_name, best->id, best->rank, best->max_rank, best->cost, est_left);
+        conn_->show_chat(std::format("Auto-AA: Trained {} (Rank {}/{}, cost {}, {} pts left)",
+                                     aa_name, best->rank, best->max_rank, best->cost, est_left), 15);
+    }
+}
+
+void ClientApp::run_slash_auto_aa(std::string_view args) {
+    if (!conn_) return;
+    if (!auto_aa_initialized_) {
+        auto_aa_initialized_ = true;
+        auto_aa_enabled_ = config_.get_bool("login.auto_aa_spend", true);
+    }
+    auto trim_sv = [](std::string_view sv) {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+        return sv;
+    };
+    auto lower_s = [](std::string_view sv) {
+        std::string out(sv);
+        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+
+    std::string_view rest = trim_sv(args);
+    const std::string sub = lower_s(game::next_cmd_arg(rest));
+    rest = trim_sv(rest);
+
+    if (sub == "all" && bus_.connected()) {
+        const std::string sub2 = lower_s(rest);
+        if (sub2 == "on" || sub2 == "off" || sub2 == "now") {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::AllExceptSelf;
+            pkt.command = "/autoaa " + sub2;
+            bus_.send_command(std::move(pkt));
+            run_slash_auto_aa(sub2);
+            return;
+        }
+    }
+    if (sub == "on" || sub == "1" || sub == "true") {
+        auto_aa_enabled_ = true;
+        auto_aa_stale_count_ = 0;
+        last_auto_aa_attempt_ms_ = 0;
+        conn_->show_chat(std::format("Auto-AA: ENABLED ({} unspent AA pts)", conn_->alt_adv().points), 15);
+    } else if (sub == "off" || sub == "0" || sub == "false") {
+        auto_aa_enabled_ = false;
+        conn_->show_chat("Auto-AA: DISABLED", 15);
+    } else if (sub == "now") {
+        auto_aa_enabled_ = true;
+        auto_aa_stale_count_ = 0;
+        last_auto_aa_attempt_ms_ = 0;
+        tick_auto_aa_spend(static_cast<std::uint64_t>(net::GameConnection::now_ms()));
+    } else {
+        conn_->show_chat(std::format("Auto-AA: {} ({} unspent AA pts). Usage: /autoaa [on|off|now|all on|all off]",
+                                     auto_aa_enabled_ ? "ON" : "OFF", conn_->alt_adv().points), 15);
     }
 }
 

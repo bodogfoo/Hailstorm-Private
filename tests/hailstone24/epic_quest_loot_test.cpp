@@ -536,3 +536,47 @@ TEST_CASE("Epic: is_auto_equip_armor_item equips armor upgrades but leaves weapo
     shield.equip_slots = (1u << 14); // Secondary only -> keep in bag
     CHECK_FALSE(is_auto_equip_armor_item(shield));
 }
+
+TEST_CASE("Epic: Weapon Book 1.5 pages are looted out of order even when quest is NotStarted") {
+    EpicDefinitionCatalog cat;
+    cat.load_builtin_defaults();
+
+    // Two characters who have not started Epic 1.5 yet (no spider book yet).
+    CharacterEpicProfile beebop;
+    beebop.server = "EZ Server";
+    beebop.character = "Beeboppaloopa";
+    beebop.class_short = "BRD";
+    beebop.epic_id = "brd_1_5";
+    beebop.epic_variant = "Epic 1.5";
+    beebop.state = EpicProgressState::NotStarted;
+    beebop.current_stage_id = "";
+
+    CharacterEpicProfile roger;
+    roger.server = "EZ Server";
+    roger.character = "Rogerroger";
+    roger.class_short = "ROG";
+    roger.epic_id = "rog_1_5";
+    roger.epic_variant = "Epic 1.5";
+    roger.state = EpicProgressState::NotStarted;
+    roger.current_stage_id = "";
+
+    EpicLootPolicy policy;
+    policy.epic_loot_enabled = true;
+    policy.loot_only_active_stage = true; // even with strict active-stage mode, pages must still loot!
+
+    LootCandidate page3;
+    page3.item_id = 99703;
+    page3.item_name = "Weapon Book 1.5 Page 3 of 10";
+    page3.no_drop = true;
+    page3.lore = true;
+
+    LootEvaluationContext ctx;
+    ctx.looter_server = "EZ Server";
+    ctx.looter_character = "Rogerroger";
+    ctx.looter_class = "ROG";
+    ctx.looter_online = true;
+
+    const auto dec = LootDecisionEngine::evaluate(page3, ctx, {beebop, roger}, cat, policy);
+    CHECK(dec.outcome == LootDecisionOutcome::LootForCharacter);
+    CHECK(dec.recipient == "Rogerroger");
+}

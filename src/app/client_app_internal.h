@@ -580,6 +580,9 @@ public:
         automation_->hooks().add_command(plugin::Hooks::kClient, "/epicloot", [this](std::string_view args) {
             run_slash_epic(args);
         });
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/autoaa", [this](std::string_view args) {
+            run_slash_auto_aa(args);
+        });
         auto toggle_lineups = [this](std::string_view) {
             if (ui_api_) ui_api_->toggle("SpellLineupsWnd");
         };
@@ -1294,12 +1297,20 @@ private:
     };
     AutoEquipState auto_equip_{};
     std::uint64_t last_auto_equip_scan_ms_ = 0;
+    bool auto_aa_enabled_ = true;
+    bool auto_aa_initialized_ = false;
+    std::uint64_t last_auto_aa_attempt_ms_ = 0;
+    std::uint32_t last_auto_aa_points_before_ = 0;
+    std::uint32_t last_auto_aa_rank_id_ = 0;
+    std::uint8_t auto_aa_stale_count_ = 0;
     void scan_epic_self();
     void on_too_far_to_loot();
     void on_corpse_busy();
     bool tick_loot_distance_retry(std::uint64_t now_ms);
     void tick_epic_auto_loot(std::uint64_t now_ms);
     void tick_auto_equip_armor(std::uint64_t now_ms);
+    void tick_auto_aa_spend(std::uint64_t now_ms);
+    void run_slash_auto_aa(std::string_view args);
     bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,
                                std::string_view arg3, std::string& out_msg);
     void apply_local_lineup_scenario(combat::LineupScenario scenario);

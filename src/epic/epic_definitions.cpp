@@ -264,8 +264,13 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
             s_pages.name = "Epic 1.5 Pages 1-10 (Plane of Time)";
             s_pages.required_zones = {"potimeb"};
             for (int pg = 1; pg <= 10; ++pg) {
-                EpicItemRequirement req = make_req(0, std::format("Page {}", pg), 1, false, false, "potimeb");
+                // EZ Server Epic 1.5 pages: item IDs 99701..99710 ("Weapon Book 1.5 Page X of 10").
+                EpicItemRequirement req = make_req(static_cast<std::uint32_t>(99700 + pg),
+                                                   std::format("Page {}", pg), 1, false, false, "potimeb");
                 req.alternative_item_names = {
+                    std::format("Weapon Book 1.5 Page {} of 10", pg),
+                    std::format("Weapon Book 1.5 Page {}", pg),
+                    std::format("Epic 1.5 Page {} of 10", pg),
                     std::format("Epic 1.5 Page {}", pg),
                     std::format("Page {} of 10", pg),
                     std::format("Book of Epic 1.5 Page {}", pg),
@@ -282,7 +287,13 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
             s_book.prerequisites = {"pages_1_10"};
             s_book.required_zones = {"sro"};
             EpicItemRequirement book_req = make_req(0, "Epic 1.5 Book", 1, false, true, "sro", "Tarantula");
-            book_req.alternative_item_names = {"Book of Epic 1.5", c.item15_req};
+            book_req.alternative_item_names = {
+                "Weapon Book 1.5",
+                "Epic Book 1.5",
+                "1.5 Epic Book",
+                "Book of Epic 1.5",
+                c.item15_req,
+            };
             s_book.required_items.push_back(std::move(book_req));
             s_book.is_completion_stage = true;
             s_book.completion_reward_names = {c.comp15_name};
