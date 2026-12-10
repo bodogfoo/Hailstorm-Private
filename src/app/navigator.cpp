@@ -178,6 +178,7 @@ bool Navigator::plan(const glm::vec3& from) {
     if (!to || revision != goal_revision_) return false;
     goal_.point = *to;
     std::vector<glm::vec3> points;
+    std::string fail_reason;
     if (goal_.straight) {
         points = {from, *to};
     } else if (zone_ && zone_->mesh().tile_count() > 0) {
@@ -186,8 +187,15 @@ bool Navigator::plan(const glm::vec3& from) {
         if (r.partial && !zone_->complete()) return false;
         points = std::move(r.points);
         partial_ = r.partial;
+        fail_reason = std::move(r.fail_reason);
     }
-    if (points.empty()) return false;
+    if (points.empty()) {
+        if (zone_ && zone_->complete()) {
+            log::warn("nav: plan failed for '{}' from=({:.1f},{:.1f},{:.1f}) to=({:.1f},{:.1f},{:.1f}) reason='{}'",
+                      goal_.label, from.x, from.y, from.z, to->x, to->y, to->z, fail_reason);
+        }
+        return false;
+    }
     if (partial_ && !partial_told_ && env_.chat && !goal_.quiet) {
         partial_told_ = true;
         env_.chat(std::format("[Nav] {} cannot be reached over the mesh; going as near as it allows.", goal_.label));
@@ -1120,6 +1128,16 @@ std::optional<float> Navigator::swim_pitch(const Frame& f, const glm::vec3& aim,
     // A corner is in the water when there is water over it (the bottom) or just under it (the surface).
     bool aim_wet = water_at(aim + glm::vec3(0.0f, 0.0f, 2.0f)) || water_at(aim - glm::vec3(0.0f, 0.0f, 1.5f));
     if (regions_ && !aim_wet && d < kShoreReach) return kClimbOut;
+    // Even if the goal is far away on dry land, probe immediately ahead along the swim direction:
+    // if a bank/shore edge is within 9 units ahead, pitch up early so EQ's DoSwimJump climbs right out.
+    if (regions_ && d > 0.5f) {
+        const glm::vec2 dir = glm::normalize(glm::vec2(aim - f.feet));
+        for (float probe : {3.0f, 6.0f, 9.0f}) {
+            if (probe > d) break;
+            const glm::vec3 p(f.feet.x + dir.x * probe, f.feet.y + dir.y * probe, f.feet.z + 1.5f);
+            if (!water_at(p)) return kClimbOut;
+        }
+    }
     if (along) {
         d = glm::length(glm::vec2(*along - f.feet));
         dz = along->z - f.feet.z;

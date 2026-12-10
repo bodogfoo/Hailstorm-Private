@@ -1470,9 +1470,12 @@ TEST_CASE("nav: water: the look pitch while swimming") {
     f.head_under = false;
     f.feet = {75, 20, -5};
     CHECK(*nav.swim_pitch(f, {85, 20, 0}) > 0.5f);
-    // ... but not one far off.
+    // ... but not one far off in open water.
     f.feet = {45, 20, -5};
     CHECK(*nav.swim_pitch(f, {100, 20, 0}) == doctest::Approx(0.0f));
+    // ... unless a dry shore edge is right ahead even when the final target is far away.
+    f.feet = {75, 20, -5};
+    CHECK(*nav.swim_pitch(f, {140, 20, 0}) > 0.5f);
     // The head just under but no water a little over it (at the surface, it cannot rise): level towards a corner on
     // the surface, not pushing up against it for nothing.
     f.head_under = true;

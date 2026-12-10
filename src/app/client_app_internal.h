@@ -1576,6 +1576,9 @@ private:
     glm::vec3 last_velocity_{0.0f};               // the last frame's SpeedX/Y/Z (hide checks)
     bool follow_detour_ = false;          // /follow's last step went round by the mesh (for the log)
     bool follow_assist_strafed_ = false;  // this frame's strafe was /follow's mesh help, not the player's
+    glm::vec3 water_escape_anchor_{0.0f};
+    double water_escape_since_ = -1.0;
+    bool water_escape_pitched_ = false;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
     bool enhanced_follow_motion_ = false; // only this controller owns the generated autorun bit

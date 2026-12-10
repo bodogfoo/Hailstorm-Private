@@ -817,7 +817,7 @@ void ClientApp::update_player(float dt) {
                         yaw_ = game::heading_to_yaw(step.heading);
                     }
                     // Swimming: the look pitch towards the path's next corner, or the spawn (forward follows it).
-                    if (assist && step.move) {
+                    if (step.move && nav_ && nf.swimming) {
                         glm::vec3 aim = help.detour ? help.aim : t.position - glm::vec3(0, 0, t.heights.avatar_height);
                         if (auto p = nav_->swim_pitch(nf, aim, help.detour ? std::optional<glm::vec3>(help.along) : std::nullopt))
                             pitch_ = *p;
@@ -839,15 +839,48 @@ void ClientApp::update_player(float dt) {
         }
         // Navigation (app/navigator.h): /nav and /moveto steer as /follow does, by the heading and the movement keys,
         // so the walk keeps the movement rules. The player's own turn, move or strafe keys end it, as they end /follow.
+        bool nav_active_move = false;
         if (nav_ && !conn_->eye_id()) {
             nav::SteerOutput steer = nav_->frame(nf);
             if (steer.active) {
+                nav_active_move = steer.forward;
                 yaw_ = steer.yaw;
                 mk.forward = steer.forward;
                 mk.jump = mk.jump || steer.jump;
                 mk.strafe_left = steer.strafe < 0;
                 mk.strafe_right = steer.strafe > 0;
                 if (steer.pitch) pitch_ = *steer.pitch;
+            }
+        }
+        // Water-obstacle escape: if a character is auto-following or navigating in water and stalls
+        // against a bank, fountain lip, or submerged ledge, look UP + push forward + jump so EQ's
+        // DoSwimJump pops them out onto dry land instead of getting stuck.
+        const bool in_water = (motion_body_wet_ >= 5 || assets::is_water_type(motion_head_wet_));
+        const bool auto_moving_water = (follow_move_ || nav_active_move) && !player_moved;
+        if (in_water && auto_moving_water) {
+            if (water_escape_since_ < 0.0 ||
+                glm::length(glm::vec2(feet_ - water_escape_anchor_)) >= 2.0f) {
+                water_escape_anchor_ = feet_;
+                water_escape_since_ = nav_now;
+            } else {
+                const double stuck_secs = nav_now - water_escape_since_;
+                if (stuck_secs >= 0.45) {
+                    pitch_ = 1.05f; // look up to trigger DoSwimJump
+                    mk.forward = true;
+                    mk.jump = true;
+                    water_escape_pitched_ = true;
+                    if (stuck_secs >= 1.6) {
+                        const int phase = static_cast<int>((stuck_secs - 1.6) / 0.6) % 2;
+                        mk.strafe_left = (phase == 0);
+                        mk.strafe_right = (phase == 1);
+                    }
+                }
+            }
+        } else {
+            water_escape_since_ = -1.0;
+            if (!in_water && water_escape_pitched_) {
+                pitch_ = 0.0f;
+                water_escape_pitched_ = false;
             }
         }
         abilities_test(mk);
