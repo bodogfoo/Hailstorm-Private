@@ -139,6 +139,28 @@ bool is_lootable_chest(const net::Item& item) {
     return has_word("chest") || has_word("coffer") || has_word("strongbox");
 }
 
+bool is_auto_equip_armor_slot(int slot) {
+    // Worn armor / jewelry slots: Ear1..Wrist2 (1..10), Hands (12), Finger1..Waist (15..20).
+    // Excludes Charm (0), Range (11), Primary (13), Secondary (14), PowerSource (21), Ammo (22).
+    return (slot >= 1 && slot <= 10) || slot == 12 || (slot >= 15 && slot <= 20);
+}
+
+bool is_auto_equip_armor_item(const net::Item& item) {
+    if (item.equip_slots == 0 || item.is_bag() || item.no_rent == 0) {
+        return false;
+    }
+    // Never auto-equip weapons (leave them in bags).
+    if (item.damage > 0) {
+        return false;
+    }
+    constexpr std::uint32_t kArmorSlotMask =
+        (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) |
+        (1u << 6) | (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) |
+        (1u << 12) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) |
+        (1u << 19) | (1u << 20);
+    return (item.equip_slots & kArmorSlotMask) != 0;
+}
+
 LootDecision LootDecisionEngine::evaluate(const LootCandidate& item,
                                           const LootEvaluationContext& ctx,
                                           const std::vector<CharacterEpicProfile>& profiles,

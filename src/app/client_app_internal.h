@@ -1280,11 +1280,26 @@ private:
     std::unordered_map<std::uint32_t, std::uint8_t> corpse_busy_retries_;
     std::unordered_map<std::uint32_t, std::uint64_t> corpse_first_seen_ms_;
     std::unordered_map<std::uint32_t, std::uint64_t> peer_corpse_locked_until_ms_;
+    struct AutoEquipState {
+        enum class Phase : std::uint8_t { Idle, WaitingPickup, WaitingSwap, WaitingDispose };
+        Phase phase = Phase::Idle;
+        net::ItemSlot source_slot{};
+        std::int16_t target_worn_slot = -1;
+        std::uint32_t new_item_id = 0;
+        std::string new_item_name;
+        std::uint32_t old_item_id = 0;
+        std::string old_item_name;
+        bool old_keep_in_bag = false;
+        std::uint64_t step_ms = 0;
+    };
+    AutoEquipState auto_equip_{};
+    std::uint64_t last_auto_equip_scan_ms_ = 0;
     void scan_epic_self();
     void on_too_far_to_loot();
     void on_corpse_busy();
     bool tick_loot_distance_retry(std::uint64_t now_ms);
     void tick_epic_auto_loot(std::uint64_t now_ms);
+    void tick_auto_equip_armor(std::uint64_t now_ms);
     bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,
                                std::string_view arg3, std::string& out_msg);
     void apply_local_lineup_scenario(combat::LineupScenario scenario);

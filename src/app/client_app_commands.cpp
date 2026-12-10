@@ -885,6 +885,7 @@ void ClientApp::tick_combat_controller() {
         combat_engine_->tick(last_combat_snapshot_, actions);
     }
     tick_epic_auto_loot(now_ms);
+    tick_auto_equip_armor(now_ms);
 }
 
 bool ClientApp::handle_combat_command(std::string_view action, std::string_view arg,
@@ -1114,6 +1115,147 @@ bool ClientApp::handle_combat_command(std::string_view action, std::string_view 
         }
         out_msg = "Unknown rule";
         return false;
+    }
+    if (act == "pull_mode" || act == "pullmode") {
+        const std::string m = lower(arg);
+        if (m == "none" || m == "off") {
+            combat_engine_->set_pull_mode(combat::PullMode::None);
+        } else if (m == "fightto" || m == "fighttotarget" || m == "fight_to_target") {
+            combat_engine_->set_pull_mode(combat::PullMode::FightToTarget);
+        } else if (m == "pullcamp" || m == "pulltocamp" || m == "pull_to_camp") {
+            combat_engine_->set_pull_mode(combat::PullMode::PullToCamp);
+        } else {
+            out_msg = "Unknown pull mode (use none, fightto, or pullcamp)";
+            return false;
+        }
+        out_msg = std::format("Pull mode: {}", combat::pull_mode_name(combat_engine_->status_snapshot().pull_mode));
+        return true;
+    }
+    if (act == "set_fight_to_target") {
+        if (!conn_ || conn_->state() != net::ConnectionState::InZone) {
+            out_msg = "Must be in zone to set Fight To target";
+            return false;
+        }
+        const std::uint32_t sid = conn_->target();
+        const auto it = conn_->world().spawns.find(sid);
+        if (it == conn_->world().spawns.end() || !it->second.is_npc || it->second.is_corpse) {
+            out_msg = "Target a living NPC first";
+            return false;
+        }
+        const std::string name = game::display_name(it->second.name);
+        combat_engine_->set_fight_to_target(sid, name);
+        out_msg = std::format("Fight To target set: {}", name);
+        return true;
+    }
+    if (act == "pull" || act == "pull_toggle" || act == "start_pulling") {
+        const std::string a = lower(arg);
+        const bool currently_active = combat_engine_->status_snapshot().pull_active;
+        bool turn_on = !currently_active;
+        if (act == "start_pulling" || a == "on" || a == "start" || a == "1") turn_on = true;
+        else if (a == "off" || a == "stop" || a == "0") turn_on = false;
+
+        if (!turn_on) {
+            combat_engine_->stop_pulling(&actions, "Pulling OFF");
+            out_msg = "Pull Mode OFF";
+            return true;
+        }
+        if (!conn_ || conn_->state() != net::ConnectionState::InZone) {
+            out_msg = "Must be in zone to start pulling";
+            return false;
+        }
+        const game::Spawn* me = conn_->world().player();
+        combat::Vec3 pos{};
+        const combat::Vec3* pos_ptr = nullptr;
+        if (me) {
+            pos = {me->position.x, me->position.y, me->position.z};
+            pos_ptr = &pos;
+        }
+        if (!combat_engine_->start_pulling(pos_ptr)) {
+            out_msg = combat_engine_->status_snapshot().pull_status;
+            if (out_msg.empty()) out_msg = "Cannot start pulling";
+            return false;
+        }
+        out_msg = "Pull Mode ON";
+        return true;
+    }
+    if (act == "fight_to_target" || act == "fightto") {
+        if (!conn_ || conn_->state() != net::ConnectionState::InZone) {
+            out_msg = "Must be in zone to Fight To target";
+            return false;
+        }
+        std::uint32_t sid = 0;
+        if (!arg.empty()) {
+            try {
+                sid = static_cast<std::uint32_t>(std::stoul(std::string(arg)));
+            } catch (...) {
+                out_msg = "Invalid spawn ID";
+                return false;
+            }
+        } else {
+            sid = conn_->target();
+        }
+        const auto it = conn_->world().spawns.find(sid);
+        if (it == conn_->world().spawns.end() || !it->second.is_npc || it->second.is_corpse) {
+            out_msg = "Target a living NPC first";
+            return false;
+        }
+        const std::string name = game::display_name(it->second.name);
+        if (!combat_engine_->start_fight_to_target(sid, name)) {
+            out_msg = "Cannot start Fight To (EmergencyStop active?)";
+            return false;
+        }
+        out_msg = std::format("Fight To Target: {}", name);
+        return true;
+    }
+    if (act == "pull_to_camp" || act == "pullcamp") {
+        if (!conn_ || conn_->state() != net::ConnectionState::InZone) {
+            out_msg = "Must be in zone to Pull to Camp";
+            return false;
+        }
+        const game::Spawn* me = conn_->world().player();
+        combat::Vec3 pos{};
+        const combat::Vec3* pos_ptr = nullptr;
+        if (me) {
+            pos = {me->position.x, me->position.y, me->position.z};
+            pos_ptr = &pos;
+        }
+        if (!combat_engine_->start_pull_to_camp(pos_ptr)) {
+            out_msg = "Cannot start Pull to Camp (EmergencyStop active?)";
+            return false;
+        }
+        out_msg = "Pull to Camp started";
+        return true;
+    }
+    if (act == "stop_pulling" || act == "stoppull") {
+        combat_engine_->stop_pulling(&actions, "Pulling stopped by user");
+        out_msg = "Pulling stopped";
+        return true;
+    }
+    if (act == "set_camp" || act == "setcamp") {
+        if (!conn_ || conn_->state() != net::ConnectionState::InZone || !conn_->world().player()) {
+            out_msg = "Must be in zone to set camp";
+            return false;
+        }
+        const auto& p = conn_->world().player()->position;
+        combat_engine_->set_camp_position({p.x, p.y, p.z});
+        out_msg = std::format("Camp set ({:.0f}, {:.0f}, {:.0f})", p.y, p.x, p.z);
+        return true;
+    }
+    if (act == "clear_camp" || act == "clearcamp") {
+        combat_engine_->clear_camp_position();
+        out_msg = "Camp cleared";
+        return true;
+    }
+    if (act == "pull_radius" || act == "pullradius") {
+        try {
+            const float v = std::clamp(std::stof(std::string(arg)), 15.0f, 1000.0f);
+            combat_engine_->set_pull_radius(v);
+            out_msg = std::format("Pull radius = {:.0f}", v);
+            return true;
+        } catch (...) {
+            out_msg = "Invalid pull radius";
+            return false;
+        }
     }
     if (act == "clear_logs") {
         combat_engine_->clear_logs();
@@ -2808,6 +2950,154 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
             epic_walking_corpse_id_ = best_id;
             last_epic_corpse_nav_ms_ = now_ms;
             nav_->go_to_spawn(best_id, 2.0f);
+        }
+    }
+}
+
+void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame || !stats_ui_) return;
+    const game::mechanics::Character* me_char = stats_ui_->character();
+    if (!me_char) return;
+
+    const auto& inv = conn_->inventory();
+    const bool has_cursor_coins = std::any_of(
+        conn_->cursor_coins().begin(), conn_->cursor_coins().end(), [](std::uint32_t c) { return c != 0; });
+
+    // Advance an in-flight auto-equip state machine.
+    if (auto_equip_.phase != AutoEquipState::Phase::Idle) {
+        if (auto_equip_.phase == AutoEquipState::Phase::WaitingPickup) {
+            if (const auto* cur = inv.cursor(); cur && cur->id == auto_equip_.new_item_id) {
+                if ((now_ms - auto_equip_.step_ms) >= 350) {
+                    auto_equip_.phase = AutoEquipState::Phase::WaitingSwap;
+                    auto_equip_.step_ms = now_ms;
+                    conn_->click_slot(net::ItemSlot::possessions(auto_equip_.target_worn_slot));
+                }
+                return;
+            }
+            if ((now_ms - auto_equip_.step_ms) >= 3000) {
+                if (inv.cursor()) conn_->auto_inventory();
+                auto_equip_ = {};
+            }
+            return;
+        }
+        if (auto_equip_.phase == AutoEquipState::Phase::WaitingSwap) {
+            // Auto-accept Attune confirmation if equipping an Attuneable armor upgrade.
+            if (const auto conf = conn_->confirmation(); conf && conf->id == net::kConfirmAttune) {
+                conn_->answer_confirmation(true);
+                auto_equip_.step_ms = now_ms;
+                return;
+            }
+            const auto* worn = inv.at(net::ItemSlot::possessions(auto_equip_.target_worn_slot));
+            if (worn && worn->id == auto_equip_.new_item_id && (now_ms - auto_equip_.step_ms) >= 350) {
+                log::info("[auto_equip] char={} equipped \"{}\" in slot {} (replaced \"{}\")",
+                          conn_->character_name(), auto_equip_.new_item_name,
+                          auto_equip_.target_worn_slot,
+                          auto_equip_.old_item_name.empty() ? "<empty>" : auto_equip_.old_item_name);
+                conn_->show_chat("Auto-equipped: " + auto_equip_.new_item_name, 15);
+                if (auto_equip_.old_item_id != 0 && inv.cursor() && inv.cursor()->id == auto_equip_.old_item_id) {
+                    if (auto_equip_.old_keep_in_bag) {
+                        conn_->auto_inventory();
+                        log::info("[auto_equip] char={} stowed replaced armor \"{}\" in bag (has augments/quest)",
+                                  conn_->character_name(), auto_equip_.old_item_name);
+                        conn_->show_chat("Kept old armor in bag (augments/quest): " + auto_equip_.old_item_name, 15);
+                    } else {
+                        conn_->destroy_cursor();
+                        log::info("[auto_equip] char={} destroyed lesser armor \"{}\"",
+                                  conn_->character_name(), auto_equip_.old_item_name);
+                        conn_->show_chat("Destroyed lesser armor: " + auto_equip_.old_item_name, 15);
+                    }
+                    auto_equip_.phase = AutoEquipState::Phase::WaitingDispose;
+                    auto_equip_.step_ms = now_ms;
+                    return;
+                }
+                auto_equip_ = {};
+                last_auto_equip_scan_ms_ = now_ms;
+                return;
+            }
+            if ((now_ms - auto_equip_.step_ms) >= 3500) {
+                if (inv.cursor()) conn_->auto_inventory();
+                auto_equip_ = {};
+                last_auto_equip_scan_ms_ = now_ms;
+            }
+            return;
+        }
+        if (auto_equip_.phase == AutoEquipState::Phase::WaitingDispose) {
+            if (!inv.cursor() || (now_ms - auto_equip_.step_ms) >= 1500) {
+                if (inv.cursor()) conn_->auto_inventory();
+                auto_equip_ = {};
+                last_auto_equip_scan_ms_ = now_ms;
+            }
+            return;
+        }
+        return;
+    }
+
+    // Idle: only scan periodically and when completely safe (out of combat, no open windows, empty cursor).
+    if ((now_ms - last_auto_equip_scan_ms_) < 2000) return;
+    if (conn_->in_combat() || !last_combat_snapshot_.xtarget_haters.empty()) return;
+    if (conn_->loot_session() || conn_->trade() || conn_->bank() || conn_->merchant()) return;
+    if (inv.cursor() || has_cursor_coins || conn_->confirmation()) return;
+    if (epic_manager_ && (!epic_manager_->is_character_loot_enabled(conn_->character_name()) ||
+                          epic_manager_->policy().dry_run)) {
+        return;
+    }
+    last_auto_equip_scan_ms_ = now_ms;
+
+    game::CompareOptions cmp_opts;
+    cmp_opts.class_mask = conn_->player_class_mask();
+    cmp_opts.can_use_all = conn_->server_ext().can_use_all_items(*conn_);
+    const auto& profile = conn_->profile();
+    cmp_opts.dual_wield = profile && profile->skills.size() > 22 && profile->skills[22] > 0;
+    cmp_opts.slots_available = 0;
+    for (int s = 0; s < 23; ++s) {
+        if (game::inv_slot_available(s, profile ? profile->inventory_slot_mask : 0xffffffffu,
+                                     profile ? profile->expansions : 0, 32)) {
+            cmp_opts.slots_available |= 1u << s;
+        }
+    }
+    const net::Item* primary = inv.at(net::ItemSlot::possessions(net::kSlotPrimary));
+    const net::Item* secondary = inv.at(net::ItemSlot::possessions(net::kSlotSecondary));
+    game::mechanics::CharacterSheet cmp_scratch;
+
+    for (const auto& [key, item] : inv.items()) {
+        const std::int16_t main_slot = key.first;
+        const std::int16_t sub_slot = key.second;
+        if (main_slot < net::kSlotGeneral1 || main_slot > net::kSlotGeneral10) continue;
+        if (!epic::is_auto_equip_armor_item(item)) continue;
+
+        auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
+        if (!cmp || !cmp->usable || cmp->slots.empty()) continue;
+
+        for (const auto& sc : cmp->slots) {
+            if (!epic::is_auto_equip_armor_slot(sc.slot)) continue;
+            if (sc.verdict != game::Verdict::Upgrade &&
+                !(sc.verdict == game::Verdict::Mixed && sc.score > 0.0)) {
+                continue;
+            }
+            if (!game::can_go_in_equip_slot(item, static_cast<std::int16_t>(sc.slot),
+                                            primary, secondary, cmp_opts.dual_wield,
+                                            (cmp_opts.slots_available & (1u << sc.slot)) != 0)) {
+                continue;
+            }
+            const net::Item* old_item = inv.at(net::ItemSlot::possessions(static_cast<std::int16_t>(sc.slot)));
+            if (old_item && old_item->id == item.id) continue;
+
+            const net::ItemSlot src_slot = net::ItemSlot::possessions(main_slot, sub_slot);
+            auto_equip_ = {};
+            auto_equip_.phase = AutoEquipState::Phase::WaitingPickup;
+            auto_equip_.source_slot = src_slot;
+            auto_equip_.target_worn_slot = static_cast<std::int16_t>(sc.slot);
+            auto_equip_.new_item_id = item.id;
+            auto_equip_.new_item_name = item.name;
+            if (old_item) {
+                auto_equip_.old_item_id = old_item->id;
+                auto_equip_.old_item_name = old_item->name;
+                auto_equip_.old_keep_in_bag =
+                    (old_item->quest_item != 0) || !old_item->contents.empty() || old_item->no_destroy();
+            }
+            auto_equip_.step_ms = now_ms;
+            conn_->click_slot(src_slot);
+            return;
         }
     }
 }

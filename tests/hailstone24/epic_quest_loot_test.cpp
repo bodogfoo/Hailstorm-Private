@@ -504,3 +504,35 @@ TEST_CASE("Epic: is_lootable_chest matches chests (item or container) but not ch
     chestmail.no_rent = 255;
     CHECK_FALSE(is_lootable_chest(chestmail));
 }
+
+TEST_CASE("Epic: is_auto_equip_armor_item equips armor upgrades but leaves weapons in bags") {
+    CHECK(is_auto_equip_armor_slot(2));   // Head
+    CHECK(is_auto_equip_armor_slot(17));  // Chest
+    CHECK(is_auto_equip_armor_slot(18));  // Legs
+    CHECK(is_auto_equip_armor_slot(15));  // Finger1
+    CHECK_FALSE(is_auto_equip_armor_slot(0));   // Charm
+    CHECK_FALSE(is_auto_equip_armor_slot(11));  // Range
+    CHECK_FALSE(is_auto_equip_armor_slot(13));  // Primary
+    CHECK_FALSE(is_auto_equip_armor_slot(14));  // Secondary
+    CHECK_FALSE(is_auto_equip_armor_slot(21));  // PowerSource
+    CHECK_FALSE(is_auto_equip_armor_slot(22));  // Ammo
+
+    net::Item greaves;
+    greaves.name = "Greaves of the Tunat'Muram";
+    greaves.no_rent = 255;
+    greaves.equip_slots = (1u << 18);
+    CHECK(is_auto_equip_armor_item(greaves));
+
+    net::Item sword;
+    sword.name = "Deathblade of the Zun'Muram";
+    sword.no_rent = 255;
+    sword.damage = 45;
+    sword.equip_slots = (1u << 13) | (1u << 14);
+    CHECK_FALSE(is_auto_equip_armor_item(sword));
+
+    net::Item shield;
+    shield.name = "Aegis of Destruction";
+    shield.no_rent = 255;
+    shield.equip_slots = (1u << 14); // Secondary only -> keep in bag
+    CHECK_FALSE(is_auto_equip_armor_item(shield));
+}

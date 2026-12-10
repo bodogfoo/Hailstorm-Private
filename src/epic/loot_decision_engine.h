@@ -39,6 +39,13 @@ bool is_gem_or_diamond(const net::Item& item);
 // True for non-equippable loot chests (e.g. "A Chest", "Treasure Chest"), excluding chest armor.
 bool is_lootable_chest(const net::Item& item);
 
+// True for worn armor/jewelry slots eligible for auto-equip (Ear..Waist, excluding
+// Charm, Range, Primary, Secondary, PowerSource, and Ammo so weapons stay in bags).
+bool is_auto_equip_armor_slot(int slot);
+
+// True if an item is non-weapon armor/jewelry eligible for auto-equip.
+bool is_auto_equip_armor_item(const net::Item& item);
+
 struct PeerAvailability {
     std::string server;
     std::string character;
