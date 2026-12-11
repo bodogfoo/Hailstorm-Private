@@ -152,6 +152,7 @@ void CombatEngine::stop(ICombatActions* actions, std::string_view reason) {
     engaged_target_hp_pct_ = 0;
     engaged_target_distance_ = 0.0f;
     pet_attack_target_id_ = 0;
+    clear_pull_runtime(false);
     if (actions) {
         stop_offensive_actions(nullptr, *actions, reason);
         movement_.force_stop(reason, *actions, profile_.dry_run, nullptr);
@@ -206,6 +207,7 @@ void CombatEngine::emergency_stop(ICombatActions& actions, std::string_view reas
     engaged_target_hp_pct_ = 0;
     engaged_target_distance_ = 0.0f;
     pet_attack_target_id_ = 0;
+    clear_pull_runtime(false);
 
     if (!profile_.dry_run) {
         actions.stop_cast();
@@ -339,6 +341,7 @@ void CombatEngine::on_zone_change(ICombatActions* actions, std::string_view new_
     assist_target_id_ = 0;
     assist_target_name_.clear();
     mezzed_until_ms_.clear();
+    clear_pull_runtime(true);
     if (actions) {
         stop_offensive_actions(nullptr, *actions, "Zone change");
         movement_.force_stop("Zone change", *actions, profile_.dry_run, nullptr);
@@ -779,6 +782,9 @@ bool CombatEngine::try_pet_summon(const CombatSnapshot& snapshot, ICombatActions
     } else if (profile_.class_short == "NEC") {
         spec = "Dark Assassin|Lost Soul|Child of Bertoxxulous|Servant of Bones|Emissary of Thule|Minion of Shadows|Cackling Bones|Animate Dead";
         preferred_gem = std::max(1, std::min(8, snapshot.usable_gems));
+    } else if (profile_.class_short == "MAG") {
+        spec = "Child of Fire|Child of Water|Child of Earth|Child of Wind|Servant of Marr|Greater Vocaration: Fire|Greater Vocaration: Water|Greater Vocaration: Earth|Vocarate: Fire|Elementalkin: Fire";
+        preferred_gem = std::max(1, std::min(6, snapshot.usable_gems));
     } else {
         return false;
     }
@@ -940,6 +946,7 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
     // 2. Dead state overrides everything except EmergencyStop.
     if (snapshot.in_zone && snapshot.me.dead) {
+        clear_pull_runtime(false);
         engaged_target_id_ = 0;
         engaged_target_name_.clear();
         engaged_target_hp_pct_ = 0;
@@ -1029,7 +1036,15 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
     // 7. Resolve active hostile target & detect target loss / death / disengage.
     std::string target_reject_reason;
-    const SpawnSnapshot* hostile = resolve_hostile_target(snapshot, assist_spawn, target_reject_reason);
+    const SpawnSnapshot* hostile = nullptr;
+    bool pull_handled_movement = false;
+    if (pull_active_) {
+        if (update_pulling(snapshot, actions, hostile, target_reject_reason, pull_handled_movement)) {
+            return;
+        }
+    } else {
+        hostile = resolve_hostile_target(snapshot, assist_spawn, target_reject_reason);
+    }
 
     if (engaged_target_id_ != 0 && !hostile) {
         engaged_target_id_ = 0;
@@ -1184,7 +1199,7 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
         // Out-of-combat movement (follow / assist range): do not walk while memorizing spells
         // since moving stands the character up and interrupts memorization.
-        if (!snapshot.memorizing && pending_memo_checks_.empty()) {
+        if (!pull_handled_movement && !snapshot.memorizing && pending_memo_checks_.empty()) {
             movement_.update(target_ooc_state, snapshot, profile_, nullptr, assist_spawn, follow_spawn,
                              actions, profile_.dry_run);
         }
@@ -1403,6 +1418,424 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
     }
 }
 
+void CombatEngine::clear_pull_runtime(bool clear_camp) {
+    pull_mode_ = PullMode::None;
+    pull_phase_ = PullPhase::Idle;
+    pull_active_ = false;
+    fight_to_target_id_ = 0;
+    fight_to_target_name_.clear();
+    pull_target_id_ = 0;
+    pull_target_name_.clear();
+    pull_nav_target_id_ = 0;
+    pull_nav_to_camp_ = false;
+    pull_status_.clear();
+    if (clear_camp) {
+        has_camp_ = false;
+        camp_pos_ = {};
+    }
+}
+
+void CombatEngine::set_pull_mode(PullMode mode) {
+    if (pull_mode_ == mode) {
+        return;
+    }
+    pull_mode_ = mode;
+    pull_active_ = false;
+    pull_phase_ = PullPhase::Idle;
+    pull_target_id_ = 0;
+    pull_target_name_.clear();
+    pull_nav_target_id_ = 0;
+    pull_nav_to_camp_ = false;
+    pull_status_ = std::string("Pull mode: ") + std::string(pull_mode_name(mode));
+    append_action(last_tick_ms_, profile_.dry_run, "pull", pull_status_, nullptr);
+}
+
+bool CombatEngine::set_fight_to_target(std::uint32_t spawn_id, std::string target_name) {
+    if (spawn_id == 0) {
+        return false;
+    }
+    pull_mode_ = PullMode::FightToTarget;
+    fight_to_target_id_ = spawn_id;
+    fight_to_target_name_ = std::move(target_name);
+    pull_status_ = "Staged Fight To: " + fight_to_target_name_;
+    append_action(last_tick_ms_, profile_.dry_run, "pull", pull_status_, nullptr);
+    return true;
+}
+
+bool CombatEngine::start_pulling(const Vec3* camp_pos_if_unset) {
+    if (state_ == CombatState::EmergencyStop) {
+        return false;
+    }
+    if (pull_mode_ == PullMode::FightToTarget) {
+        if (fight_to_target_id_ == 0) {
+            pull_status_ = "Set a Fight To target first";
+            return false;
+        }
+        return start_fight_to_target(fight_to_target_id_, fight_to_target_name_);
+    }
+    if (pull_mode_ == PullMode::PullToCamp) {
+        return start_pull_to_camp(camp_pos_if_unset);
+    }
+    pull_status_ = "Select a Pull Mode first";
+    return false;
+}
+
+bool CombatEngine::start_fight_to_target(std::uint32_t spawn_id, std::string target_name) {
+    if (spawn_id == 0 || state_ == CombatState::EmergencyStop) {
+        return false;
+    }
+    pull_mode_ = PullMode::FightToTarget;
+    pull_phase_ = PullPhase::TravelingToTarget;
+    pull_active_ = true;
+    fight_to_target_id_ = spawn_id;
+    fight_to_target_name_ = std::move(target_name);
+    pull_target_id_ = 0;
+    pull_target_name_.clear();
+    pull_nav_target_id_ = 0;
+    pull_nav_to_camp_ = false;
+    pull_status_ = "Fighting to " + fight_to_target_name_;
+    if (!running_) {
+        start("Started Fight To Target");
+    } else {
+        append_action(last_tick_ms_, profile_.dry_run, "pull", pull_status_, nullptr);
+    }
+    return true;
+}
+
+bool CombatEngine::start_pull_to_camp(const Vec3* camp_pos_if_unset) {
+    if (state_ == CombatState::EmergencyStop) {
+        return false;
+    }
+    if (!has_camp_ && camp_pos_if_unset) {
+        camp_pos_ = *camp_pos_if_unset;
+        has_camp_ = true;
+    }
+    pull_mode_ = PullMode::PullToCamp;
+    pull_phase_ = PullPhase::SearchingCamp;
+    pull_active_ = true;
+    fight_to_target_id_ = 0;
+    fight_to_target_name_.clear();
+    pull_target_id_ = 0;
+    pull_target_name_.clear();
+    pull_nav_target_id_ = 0;
+    pull_nav_to_camp_ = false;
+    pull_status_ = "Pull to Camp active";
+    if (!running_) {
+        start("Started Pull to Camp");
+    } else {
+        append_action(last_tick_ms_, profile_.dry_run, "pull", pull_status_, nullptr);
+    }
+    return true;
+}
+
+void CombatEngine::stop_pulling(ICombatActions* actions, std::string_view reason) {
+    pull_active_ = false;
+    pull_phase_ = PullPhase::Idle;
+    pull_target_id_ = 0;
+    pull_target_name_.clear();
+    pull_nav_target_id_ = 0;
+    pull_nav_to_camp_ = false;
+    pull_status_ = std::string(reason);
+    if (actions) {
+        movement_.force_stop(reason, *actions, profile_.dry_run, nullptr);
+    }
+    append_action(last_tick_ms_, profile_.dry_run, "pull", std::string(reason), actions);
+}
+
+void CombatEngine::set_camp_position(const Vec3& pos) {
+    has_camp_ = true;
+    camp_pos_ = pos;
+    append_action(last_tick_ms_, profile_.dry_run, "pull",
+                  "Camp set (" + std::to_string(static_cast<int>(pos.y)) + ", " +
+                      std::to_string(static_cast<int>(pos.x)) + ")",
+                  nullptr);
+}
+
+void CombatEngine::clear_camp_position() {
+    has_camp_ = false;
+    camp_pos_ = {};
+    append_action(last_tick_ms_, profile_.dry_run, "pull", "Camp cleared", nullptr);
+}
+
+void CombatEngine::set_pull_radius(float radius) {
+    profile_.pull_radius = std::clamp(radius, 15.0f, 1000.0f);
+    append_action(last_tick_ms_, profile_.dry_run, "pull",
+                  "Pull radius set to " + std::to_string(static_cast<int>(profile_.pull_radius)),
+                  nullptr);
+}
+
+const SpawnSnapshot* CombatEngine::find_nearest_xtarget_hater(const CombatSnapshot& snapshot,
+                                                              const Vec3& ref_pos) const {
+    const SpawnSnapshot* best = nullptr;
+    float best_dist = std::numeric_limits<float>::max();
+    for (std::uint32_t sid : snapshot.xtarget_haters) {
+        const SpawnSnapshot* s = find_spawn_by_id(snapshot, sid);
+        if (!s || s->dead || s->is_corpse || !s->is_npc || !s->targetable ||
+            s->is_pet || s->is_mercenary) {
+            continue;
+        }
+        const float d = ref_pos.distance_2d(s->position);
+        if (d < best_dist) {
+            best_dist = d;
+            best = s;
+        }
+    }
+    return best;
+}
+
+const SpawnSnapshot* CombatEngine::find_next_camp_pull_target(const CombatSnapshot& snapshot) const {
+    if (!has_camp_) {
+        return nullptr;
+    }
+    const SpawnSnapshot* best = nullptr;
+    float best_dist = std::numeric_limits<float>::max();
+    for (const auto& s : snapshot.spawns) {
+        if (!s.is_npc || s.is_corpse || s.dead || !s.targetable || s.is_pet || s.is_mercenary) {
+            continue;
+        }
+        const float camp_dist = camp_pos_.distance_2d(s.position);
+        if (camp_dist > profile_.pull_radius) {
+            continue;
+        }
+        const float d = snapshot.me.position.distance_2d(s.position);
+        if (d < best_dist) {
+            best_dist = d;
+            best = &s;
+        }
+    }
+    return best;
+}
+
+bool CombatEngine::update_pulling(const CombatSnapshot& snapshot,
+                                  ICombatActions& actions,
+                                  const SpawnSnapshot*& out_hostile,
+                                  std::string& out_reject_reason,
+                                  bool& out_handled_movement) {
+    out_hostile = nullptr;
+    out_reject_reason.clear();
+    out_handled_movement = false;
+
+    auto fail_pull_nav = [&](const std::string& err) {
+        const std::string msg = "Pull nav failed: " + err;
+        clear_pull_runtime(false);
+        pull_status_ = msg;
+        idle_reason_ = msg;
+        append_action(snapshot.now_ms, profile_.dry_run, "pull", msg, &actions);
+    };
+
+    auto issue_nav_spawn = [&](std::uint32_t sid, float stop_dist) -> bool {
+        out_handled_movement = true;
+        if (!pull_nav_to_camp_ && pull_nav_target_id_ == sid && snapshot.nav_active) {
+            return true;
+        }
+        pull_nav_to_camp_ = false;
+        pull_nav_target_id_ = sid;
+        if (!profile_.dry_run) {
+            const std::string err = actions.move_to_spawn(sid, stop_dist);
+            if (!err.empty()) {
+                fail_pull_nav(err);
+                return false;
+            }
+        } else {
+            actions.log_message("pull", "[DRY-RUN] move_to_spawn(" + std::to_string(sid) + ")");
+        }
+        return true;
+    };
+
+    auto issue_nav_camp = [&](float stop_dist, std::string_view label) -> bool {
+        out_handled_movement = true;
+        if (pull_nav_to_camp_ && snapshot.nav_active) {
+            return true;
+        }
+        pull_nav_to_camp_ = true;
+        pull_nav_target_id_ = 0;
+        if (!profile_.dry_run) {
+            const std::string err = actions.move_to_point(camp_pos_, stop_dist, label);
+            if (!err.empty()) {
+                fail_pull_nav(err);
+                return false;
+            }
+        } else {
+            actions.log_message("pull", "[DRY-RUN] move_to_point(camp)");
+        }
+        return true;
+    };
+
+    if (pull_mode_ == PullMode::FightToTarget) {
+        const SpawnSnapshot* obj = find_spawn_by_id(snapshot, fight_to_target_id_);
+        if (!obj || obj->dead || obj->is_corpse || !obj->is_npc || !obj->targetable) {
+            clear_pull_runtime(false);
+            movement_.force_stop("Fight To target defeated or gone", actions, profile_.dry_run, nullptr);
+            pull_status_ = "Fight To complete";
+            engaged_target_id_ = 0;
+            engaged_target_name_.clear();
+            idle_reason_ = "Fight To complete";
+            append_action(snapshot.now_ms, profile_.dry_run, "pull", "Fight To target defeated or gone", &actions);
+            return true;
+        }
+
+        if (engaged_target_id_ != 0) {
+            const SpawnSnapshot* cur = find_spawn_by_id(snapshot, engaged_target_id_);
+            if (cur && !cur->dead && !cur->is_corpse && cur->is_npc && cur->targetable) {
+                pull_phase_ = (cur->id == obj->id) ? PullPhase::EngagingObjective : PullPhase::FightingAdd;
+                pull_status_ = (cur->id == obj->id) ? ("Engaging " + obj->name) : ("Fighting add: " + cur->name);
+                out_hostile = cur;
+                return false;
+            }
+        }
+
+        if (const SpawnSnapshot* hater = find_nearest_xtarget_hater(snapshot, snapshot.me.position)) {
+            pull_nav_target_id_ = 0;
+            pull_nav_to_camp_ = false;
+            pull_phase_ = (hater->id == obj->id) ? PullPhase::EngagingObjective : PullPhase::FightingAdd;
+            pull_status_ = (hater->id == obj->id) ? ("Engaging " + obj->name) : ("Fighting add: " + hater->name);
+            out_hostile = hater;
+            return false;
+        }
+
+        const float engage_range = (profile_.movement_mode == MovementMode::RangedRange)
+                                       ? std::max(20.0f, profile_.ranged_max_range)
+                                       : std::max(10.0f, melee_attack_reach(snapshot, profile_));
+        const float dist = snapshot.me.position.distance_2d(obj->position);
+        if (dist > engage_range) {
+            pull_phase_ = PullPhase::TravelingToTarget;
+            pull_status_ = "Traveling to " + obj->name + " (" + std::to_string(static_cast<int>(dist)) + "u)";
+            idle_reason_ = pull_status_;
+            issue_nav_spawn(obj->id, std::max(4.0f, engage_range * 0.8f));
+            return true;
+        }
+
+        pull_nav_target_id_ = 0;
+        pull_phase_ = PullPhase::EngagingObjective;
+        pull_status_ = "Engaging " + obj->name;
+        out_hostile = obj;
+        return false;
+    }
+
+    if (pull_mode_ == PullMode::PullToCamp) {
+        if (!has_camp_) {
+            camp_pos_ = snapshot.me.position;
+            has_camp_ = true;
+        }
+        constexpr float kCampArrivalDist = 25.0f;
+        const float dist_to_camp = snapshot.me.position.distance_2d(camp_pos_);
+
+        if (pull_phase_ == PullPhase::ReturningToCamp) {
+            if (dist_to_camp > kCampArrivalDist) {
+                stop_offensive_actions(&snapshot, actions, "Pulling back to camp");
+                pull_status_ = "Returning to camp (" + std::to_string(static_cast<int>(dist_to_camp)) + "u)";
+                idle_reason_ = pull_status_;
+                issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
+                return true;
+            }
+            pull_nav_to_camp_ = false;
+            if (!profile_.dry_run) {
+                actions.stop_movement("Arrived at camp");
+            }
+            pull_phase_ = PullPhase::FightingAtCamp;
+        }
+
+        if (engaged_target_id_ != 0) {
+            const SpawnSnapshot* cur = find_spawn_by_id(snapshot, engaged_target_id_);
+            if (cur && !cur->dead && !cur->is_corpse && cur->is_npc && cur->targetable) {
+                pull_phase_ = PullPhase::FightingAtCamp;
+                pull_status_ = "Fighting at camp: " + cur->name;
+                out_hostile = cur;
+                return false;
+            }
+        }
+
+        if (const SpawnSnapshot* hater = find_nearest_xtarget_hater(snapshot, camp_pos_)) {
+            if (dist_to_camp > kCampArrivalDist * 1.5f) {
+                stop_offensive_actions(&snapshot, actions, "Pulling aggro back to camp");
+                pull_phase_ = PullPhase::ReturningToCamp;
+                pull_status_ = "Pulling " + hater->name + " back to camp";
+                idle_reason_ = pull_status_;
+                issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
+                return true;
+            }
+            pull_nav_target_id_ = 0;
+            pull_nav_to_camp_ = false;
+            pull_phase_ = PullPhase::FightingAtCamp;
+            pull_status_ = "Fighting at camp: " + hater->name;
+            out_hostile = hater;
+            return false;
+        }
+
+        if (pull_target_id_ != 0) {
+            const SpawnSnapshot* pt = find_spawn_by_id(snapshot, pull_target_id_);
+            if (!pt || pt->dead || pt->is_corpse || !pt->is_npc || !pt->targetable) {
+                pull_target_id_ = 0;
+                pull_target_name_.clear();
+                pull_phase_ = PullPhase::SearchingCamp;
+            } else {
+                int tag_gem_idx = -1;
+                float tag_range = std::max(10.0f, melee_attack_reach(snapshot, profile_));
+                for (const auto& g : snapshot.gems) {
+                    if (g.usable && g.ready && g.detrimental && g.spell_id != 0 &&
+                        snapshot.mana >= g.mana_cost) {
+                        tag_gem_idx = g.gem_index;
+                        tag_range = std::min(150.0f, std::max(20.0f, g.range * 0.85f));
+                        break;
+                    }
+                }
+                const float dist = snapshot.me.position.distance_2d(pt->position);
+                if (dist > tag_range) {
+                    pull_phase_ = PullPhase::ApproachingPull;
+                    pull_status_ = "Approaching " + pt->name + " (" + std::to_string(static_cast<int>(dist)) + "u)";
+                    idle_reason_ = pull_status_;
+                    issue_nav_spawn(pt->id, std::max(4.0f, tag_range * 0.8f));
+                    return true;
+                }
+                pull_nav_target_id_ = 0;
+                if (!profile_.dry_run) {
+                    if (!snapshot.standing) {
+                        actions.set_stand_state(true);
+                    }
+                    actions.set_target(pt->id);
+                    if (tag_gem_idx >= 0) {
+                        actions.cast_gem(tag_gem_idx);
+                    } else if (profile_.allow_melee_attack) {
+                        actions.set_auto_attack(true);
+                    }
+                }
+                pull_phase_ = PullPhase::ReturningToCamp;
+                pull_status_ = "Tagged " + pt->name + "; returning to camp";
+                append_action(snapshot.now_ms, profile_.dry_run, "pull", pull_status_, &actions);
+                if (dist_to_camp > kCampArrivalDist) {
+                    issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
+                }
+                return true;
+            }
+        }
+
+        if (dist_to_camp > kCampArrivalDist) {
+            pull_phase_ = PullPhase::ReturningToCamp;
+            pull_status_ = "Returning to camp (" + std::to_string(static_cast<int>(dist_to_camp)) + "u)";
+            idle_reason_ = pull_status_;
+            issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
+            return true;
+        }
+
+        if (const SpawnSnapshot* next = find_next_camp_pull_target(snapshot)) {
+            pull_target_id_ = next->id;
+            pull_target_name_ = next->name;
+            pull_phase_ = PullPhase::ApproachingPull;
+            pull_status_ = "Pulling " + next->name;
+            append_action(snapshot.now_ms, profile_.dry_run, "pull", "Selected pull target: " + next->name, &actions);
+            issue_nav_spawn(next->id, std::max(4.0f, melee_attack_reach(snapshot, profile_) * 0.8f));
+            return true;
+        }
+
+        pull_phase_ = PullPhase::SearchingCamp;
+        pull_status_ = "At camp: no mobs within " + std::to_string(static_cast<int>(profile_.pull_radius)) + "u";
+        out_reject_reason = pull_status_;
+        return false;
+    }
+
+    return false;
+}
+
 CombatStatusSnapshot CombatEngine::status_snapshot(const CombatSnapshot* latest_snapshot) const {
     CombatStatusSnapshot out;
     out.state = state_;
@@ -1437,6 +1870,17 @@ CombatStatusSnapshot CombatEngine::status_snapshot(const CombatSnapshot* latest_
     out.last_action = last_action_;
     out.last_cast = last_cast_;
     out.last_movement_decision = movement_.last_decision();
+    out.pull_mode = pull_mode_;
+    out.pull_phase = pull_phase_;
+    out.pull_active = pull_active_;
+    out.fight_to_target_id = fight_to_target_id_;
+    out.fight_to_target_name = fight_to_target_name_;
+    out.has_camp = has_camp_;
+    out.camp_pos = camp_pos_;
+    out.pull_target_id = pull_target_id_;
+    out.pull_target_name = pull_target_name_;
+    out.pull_radius = profile_.pull_radius;
+    out.pull_status = pull_status_;
     out.loadout_audit = last_audit_;
     out.loadout_audit.failed_memorizations.assign(failed_memorizations_.begin(), failed_memorizations_.end());
     out.transitions.assign(transitions_.begin(), transitions_.end());

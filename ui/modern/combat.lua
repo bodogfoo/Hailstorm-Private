@@ -537,6 +537,24 @@ local function drawClientsTab(s, h)
     toMeStopAtEntrance and "(Safe: stops at entrance)" or "(Moves to character)")
 
   ui.Spacing()
+  ui.PushStyleColor(ui.Col.Button, C.gold[1], C.gold[2], C.gold[3], 0.35)
+  ui.PushStyleColor(ui.Col.ButtonHovered, C.gold[1], C.gold[2], C.gold[3], 0.55)
+  if ui.Button("Sell Gems & Shop##btnSellGems") then
+    runCommander("sell_gems", toMeTarget, "")
+  end
+  ui.PopStyleColor(2)
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Selected character (or all connected) ports to Surefall Glade (qrg), sells all gems,\nbuys Noobie Item v2 (if >= 11k pp and missing) & equips it (keeping v1 in bag),\nbuys a Bridle for casters without one, then runs Gear Audit.")
+  end
+  ui.SameLine()
+  if ui.Button("Gear Audit##btnGearAudit") then
+    runCommander("gear_audit", toMeTarget, "")
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Scan inventory now: equip better armor (destroys lesser armor),\nequip better weapons (keeps old weapons in bags), and equip Noobie Item v2.")
+  end
+
+  ui.Spacing()
   ui.Text("Groups:")
   ui.SameLine()
   local groupTabs = { { 0, "All" }, { 1, "Group 1" }, { 2, "Group 2" },

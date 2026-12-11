@@ -877,9 +877,11 @@ void ClientApp::tick_combat_controller() {
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
     tick_pocket_porter(now_ms);
+    tick_shop_routine(now_ms);
     const bool porting_active =
-        pocket_porter_.phase != PocketPorterState::Phase::Idle &&
-        pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove;
+        (pocket_porter_.phase != PocketPorterState::Phase::Idle &&
+         pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove) ||
+        shop_.phase != ShopRoutineState::Phase::Idle;
     if (porting_active) return;
 
     const bool combat_or_assist_active =
@@ -1446,6 +1448,26 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         run_slash_auto_aa(rest);
         ack.ok = true;
         ack.message = "autoaa command dispatched";
+        return ack;
+    }
+
+    if (verb == "/sellgems") {
+        if (!in_game) {
+            ack.ok = false;
+            ack.message = "cannot sell gems while not in game";
+            return ack;
+        }
+        start_shop_routine();
+        ack.ok = true;
+        ack.message = "SELLGEMS_START: selling gems & shopping in qrg";
+        return ack;
+    }
+
+    if (verb == "/gearaudit") {
+        last_auto_equip_scan_ms_ = 0;
+        if (conn_) conn_->show_chat("Gear Audit: scanning inventory for armor & weapon upgrades...", 15);
+        ack.ok = true;
+        ack.message = "gear audit triggered";
         return ack;
     }
 
@@ -2365,6 +2387,10 @@ bool ClientApp::handle_commander_command(std::string_view action, std::string_vi
         slash_cmd = who.empty() ? "/tptome" : ("/tptome " + who);
     } else if (act == "tp_here") {
         slash_cmd = arg.empty() ? "/tphere" : ("/tphere " + std::string(arg));
+    } else if (act == "sell_gems") {
+        slash_cmd = "/sellgems";
+    } else if (act == "gear_audit") {
+        slash_cmd = "/gearaudit";
     } else if (act == "to_me") {
         // arg format: "<stop_at_entrance:0|1> [dest_char] [dest_zone]"
         std::string_view a = arg;
@@ -3106,17 +3132,51 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
     const net::Item* secondary = inv.at(net::ItemSlot::possessions(net::kSlotSecondary));
     game::mechanics::CharacterSheet cmp_scratch;
 
+    auto is_weapon_or_hand_slot = [](int s) -> bool {
+        return s == net::kSlotPrimary || s == net::kSlotSecondary || s == net::kSlotRange;
+    };
+
+    // Priority 1: If "Noobie Item v2" is in bags and not worn in Charm slot (0), equip it and keep old charm in bag.
+    {
+        const net::Item* cur_charm = inv.at(net::ItemSlot::possessions(net::kSlotCharm));
+        const bool already_v2 = cur_charm && iequals(cur_charm->name, "Noobie Item v2");
+        if (!already_v2) {
+            for (const auto& [key, item] : inv.items()) {
+                if (key.first < net::kSlotGeneral1 || key.first > net::kSlotGeneral10) continue;
+                if (!iequals(item.name, "Noobie Item v2")) continue;
+                const net::ItemSlot src_slot = net::ItemSlot::possessions(key.first, key.second);
+                auto_equip_ = {};
+                auto_equip_.phase = AutoEquipState::Phase::WaitingPickup;
+                auto_equip_.source_slot = src_slot;
+                auto_equip_.target_worn_slot = net::kSlotCharm;
+                auto_equip_.new_item_id = item.id;
+                auto_equip_.new_item_name = item.name;
+                if (cur_charm) {
+                    auto_equip_.old_item_id = cur_charm->id;
+                    auto_equip_.old_item_name = cur_charm->name;
+                    auto_equip_.old_keep_in_bag = true; // never destroy old Noobie Item v1 / charm
+                }
+                auto_equip_.step_ms = now_ms;
+                conn_->click_slot(src_slot);
+                return;
+            }
+        }
+    }
+
+    // Priority 2: Armor upgrades (equip & destroy lesser armor) and Weapon upgrades (equip & keep old weapon in bag).
     for (const auto& [key, item] : inv.items()) {
         const std::int16_t main_slot = key.first;
         const std::int16_t sub_slot = key.second;
         if (main_slot < net::kSlotGeneral1 || main_slot > net::kSlotGeneral10) continue;
-        if (!epic::is_auto_equip_armor_item(item)) continue;
+        if (item.equip_slots == 0 || item.is_bag() || item.no_rent == 0) continue;
 
         auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
         if (!cmp || !cmp->usable || cmp->slots.empty()) continue;
 
         for (const auto& sc : cmp->slots) {
-            if (!epic::is_auto_equip_armor_slot(sc.slot)) continue;
+            const bool armor_slot = epic::is_auto_equip_armor_slot(sc.slot);
+            const bool weapon_slot = is_weapon_or_hand_slot(sc.slot);
+            if (!armor_slot && !weapon_slot) continue;
             if (sc.verdict != game::Verdict::Upgrade &&
                 !(sc.verdict == game::Verdict::Mixed && sc.score > 0.0)) {
                 continue;
@@ -3139,7 +3199,8 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
             if (old_item) {
                 auto_equip_.old_item_id = old_item->id;
                 auto_equip_.old_item_name = old_item->name;
-                auto_equip_.old_keep_in_bag =
+                // Weapons are ALWAYS kept in a bag; lesser armor is destroyed unless augmented/quest/no_destroy.
+                auto_equip_.old_keep_in_bag = weapon_slot || (old_item->damage > 0) ||
                     (old_item->quest_item != 0) || !old_item->contents.empty() || old_item->no_destroy();
             }
             auto_equip_.step_ms = now_ms;
@@ -3347,6 +3408,318 @@ void ClientApp::tick_pocket_porter(std::uint64_t now_ms) {
                                              pocket_porter_.dest_zone), 0xd);
                 pocket_porter_ = {};
             }
+        }
+    }
+}
+
+void ClientApp::start_shop_routine() {
+    if (!conn_) return;
+    const std::uint64_t now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+    conn_->stop_follow(false);
+    if (nav_) nav_->stop("");
+    epic_walking_corpse_id_ = 0;
+    if (conn_->sitting()) conn_->set_sitting(false);
+
+    shop_ = {};
+    shop_.step_ms = now_ms;
+    shop_.started_ms = now_ms;
+    if (!iequals(conn_->world().zone_short_name, "qrg")) {
+        shop_.phase = ShopRoutineState::Phase::WaitZoneQrg;
+        start_pocket_porter("qrg", {}, true);
+        conn_->show_chat("Sell Gems & Shop: porting to Surefall Glade (qrg)...", 15);
+    } else {
+        shop_.phase = ShopRoutineState::Phase::WalkToVendor;
+        conn_->show_chat("Sell Gems & Shop: heading to Noobie Merchant...", 15);
+    }
+}
+
+void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
+    if (shop_.phase == ShopRoutineState::Phase::Idle || !conn_) return;
+
+    // Overall safety timeout (2 minutes)
+    if ((now_ms - shop_.started_ms) >= 120000) {
+        if (conn_->merchant()) conn_->close_merchant();
+        if (nav_) nav_->stop("");
+        conn_->show_chat("Sell Gems & Shop: timed out.", 0xd);
+        shop_ = {};
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::WaitZoneQrg) {
+        if (screen_ == Screen::InGame && player_ready_ && iequals(conn_->world().zone_short_name, "qrg") &&
+            pocket_porter_.phase == PocketPorterState::Phase::Idle) {
+            shop_.phase = ShopRoutineState::Phase::WalkToVendor;
+            shop_.step_ms = now_ms;
+        }
+        return;
+    }
+
+    if (screen_ != Screen::InGame || !player_ready_) return;
+
+    auto lower_s = [](std::string_view sv) {
+        std::string out(sv);
+        for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return out;
+    };
+    const auto& world = conn_->world();
+    const game::Spawn* me = world.player();
+    if (!me || me->is_corpse) {
+        shop_ = {};
+        return;
+    }
+
+    auto has_item_named_ci = [&](std::string_view exact_name) -> bool {
+        for (const auto& [_, it] : conn_->inventory().items()) {
+            if (iequals(it.name, exact_name)) return true;
+        }
+        return false;
+    };
+    auto has_bridle = [&]() -> bool {
+        for (const auto& [_, it] : conn_->inventory().items()) {
+            const std::string low = lower_s(it.name);
+            if (low.find("bridle") != std::string::npos || low.find("saddle") != std::string::npos) return true;
+        }
+        return false;
+    };
+    auto is_caster_class = [&]() -> bool {
+        const std::string cls = std::string(game::class_short_name(me->class_id));
+        return cls == "CLR" || cls == "DRU" || cls == "SHM" || cls == "NEC" ||
+               cls == "WIZ" || cls == "MAG" || cls == "ENC";
+    };
+    auto total_copper = [&]() -> std::uint64_t {
+        const auto& c = conn_->coins();
+        return static_cast<std::uint64_t>(c.platinum) * 1000ULL +
+               static_cast<std::uint64_t>(c.gold) * 100ULL +
+               static_cast<std::uint64_t>(c.silver) * 10ULL +
+               static_cast<std::uint64_t>(c.copper);
+    };
+    auto finish_shop = [&]() {
+        if (conn_->merchant()) conn_->close_merchant();
+        if (nav_) nav_->stop("");
+        last_auto_equip_scan_ms_ = 0; // trigger immediate Gear Audit (equips Noobie Item v2 + upgrades)
+        conn_->show_chat(std::format("Sell Gems & Shop done: sold {} gem stacks{}{}. Running gear audit...",
+                                     shop_.gems_sold,
+                                     shop_.bought_noobie_v2 ? ", bought Noobie Item v2" : "",
+                                     shop_.bought_bridle ? ", bought Bridle" : ""), 15);
+        log::info("[shop] char={} done: gems_sold={} noobie_v2={} bridle={} plat={}",
+                  conn_->character_name(), shop_.gems_sold,
+                  shop_.bought_noobie_v2 ? "true" : "false",
+                  shop_.bought_bridle ? "true" : "false",
+                  conn_->coins().platinum);
+        shop_ = {};
+    };
+
+    if (shop_.phase == ShopRoutineState::Phase::WalkToVendor) {
+        if (shop_.vendor_id == 0 || !world.spawns.contains(shop_.vendor_id)) {
+            std::uint32_t noobie_id = 0, any_id = 0;
+            float noobie_dist = 1e9f, any_dist = 1e9f;
+            for (const auto& [sid, sp] : world.spawns) {
+                if (!sp.is_npc || sp.is_corpse || sp.class_id != 41) continue;
+                const float d = game::player_distance(&sp.position, &me->position, 1.0f);
+                const std::string low = lower_s(game::display_name(sp.name));
+                if (low.find("noobie") != std::string::npos || low.find("newbie") != std::string::npos) {
+                    if (d < noobie_dist) { noobie_dist = d; noobie_id = sid; }
+                }
+                if (d < any_dist) { any_dist = d; any_id = sid; }
+            }
+            shop_.vendor_id = noobie_id != 0 ? noobie_id : any_id;
+            if (shop_.vendor_id == 0) {
+                conn_->show_chat("Sell Gems & Shop: no merchant found in zone.", 0xd);
+                shop_ = {};
+                return;
+            }
+            shop_.step_ms = now_ms;
+            if (nav_) nav_->go_to_spawn(shop_.vendor_id, 10.0f);
+        }
+        const auto& vsp = world.spawns.at(shop_.vendor_id);
+        const float dist = game::player_distance(&vsp.position, &me->position, 1.0f);
+        if (dist <= 16.0f) {
+            if (nav_ && nav_->has_goal()) nav_->stop("");
+            conn_->set_target(shop_.vendor_id);
+            conn_->open_merchant(shop_.vendor_id);
+            shop_.phase = ShopRoutineState::Phase::OpenVendor;
+            shop_.step_ms = now_ms;
+        } else if (nav_ && !nav_->has_goal() && (now_ms - shop_.step_ms) >= 1500) {
+            shop_.step_ms = now_ms;
+            nav_->go_to_spawn(shop_.vendor_id, 10.0f);
+        }
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::OpenVendor) {
+        if (conn_->merchant() && conn_->merchant()->open && !conn_->merchant()->items.empty()) {
+            shop_.phase = ShopRoutineState::Phase::SellGems;
+            shop_.step_ms = now_ms;
+            return;
+        }
+        if ((now_ms - shop_.step_ms) >= 5000) {
+            conn_->open_merchant(shop_.vendor_id);
+            shop_.step_ms = now_ms;
+        }
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::SellGems) {
+        const auto& m = conn_->merchant();
+        if (!m || !m->open) {
+            shop_.phase = ShopRoutineState::Phase::WalkToVendor;
+            return;
+        }
+        if (m->pending != 0 || (now_ms - shop_.step_ms) < 250) return;
+
+        for (const auto& [key, item] : conn_->inventory().items()) {
+            if (key.first < net::kSlotGeneral1 || key.first > net::kSlotGeneral10) continue;
+            if (!epic::is_gem_or_diamond(item)) continue;
+            if (item.no_trade()) continue;
+            const std::uint32_t qty = item.stackable() ? item.stack_count : 1;
+            conn_->merchant_sell(net::ItemSlot::possessions(key.first, key.second), qty);
+            ++shop_.gems_sold;
+            shop_.step_ms = now_ms;
+            return;
+        }
+        // All gems sold -> check Noobie Item v2!
+        shop_.phase = ShopRoutineState::Phase::BuyNoobieV2;
+        shop_.step_ms = now_ms;
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::BuyNoobieV2) {
+        const auto& m = conn_->merchant();
+        if (!m || !m->open) {
+            shop_.phase = ShopRoutineState::Phase::FindBridleVendor;
+            return;
+        }
+        if (m->pending != 0 || (now_ms - shop_.step_ms) < 350) return;
+
+        if (!shop_.bought_noobie_v2 && !has_item_named_ci("Noobie Item v2")) {
+            for (const auto& [mslot, mitem] : m->items) {
+                if (iequals(mitem.name, "Noobie Item v2")) {
+                    const std::uint64_t price = mitem.price > 0 ? mitem.price : mitem.value;
+                    if (total_copper() >= price) {
+                        conn_->merchant_buy(mslot, 1);
+                        shop_.bought_noobie_v2 = true;
+                        shop_.step_ms = now_ms;
+                        log::info("[shop] char={} buying Noobie Item v2 (slot={}, price={}c)",
+                                  conn_->character_name(), mslot, price);
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+        // Check if this same merchant already sells a Bridle (if caster needs one).
+        if (is_caster_class() && !has_bridle()) {
+            shop_.phase = ShopRoutineState::Phase::BuyBridle;
+            shop_.tried_bridle_vendors.insert(shop_.vendor_id);
+            shop_.step_ms = now_ms;
+        } else {
+            finish_shop();
+        }
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::BuyBridle) {
+        const auto& m = conn_->merchant();
+        if (!m || !m->open) {
+            shop_.phase = ShopRoutineState::Phase::FindBridleVendor;
+            return;
+        }
+        if (m->pending != 0 || (now_ms - shop_.step_ms) < 350) return;
+
+        if (has_bridle() || shop_.bought_bridle) {
+            finish_shop();
+            return;
+        }
+        // Find cheapest affordable Bridle on this merchant.
+        std::uint32_t best_slot = 0;
+        std::uint64_t best_price = std::numeric_limits<std::uint64_t>::max();
+        std::string best_name;
+        for (const auto& [mslot, mitem] : m->items) {
+            const std::string low = lower_s(mitem.name);
+            if (low.find("bridle") == std::string::npos) continue;
+            const std::uint64_t price = mitem.price > 0 ? mitem.price : mitem.value;
+            if (price <= total_copper() && price < best_price) {
+                best_price = price;
+                best_slot = mslot;
+                best_name = mitem.name;
+            }
+        }
+        if (best_slot != 0) {
+            conn_->merchant_buy(best_slot, 1);
+            shop_.bought_bridle = true;
+            shop_.step_ms = now_ms;
+            log::info("[shop] char={} buying bridle \"{}\" (slot={}, price={}c)",
+                      conn_->character_name(), best_name, best_slot, best_price);
+            return;
+        }
+        // Not sold by this merchant -> close and try another merchant in zone (horse/stable/bridle vendor).
+        conn_->close_merchant();
+        shop_.phase = ShopRoutineState::Phase::FindBridleVendor;
+        shop_.step_ms = now_ms;
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::FindBridleVendor) {
+        if (!is_caster_class() || has_bridle() || shop_.bought_bridle) {
+            finish_shop();
+            return;
+        }
+        std::uint32_t horse_id = 0, next_id = 0;
+        float horse_dist = 1e9f, next_dist = 1e9f;
+        for (const auto& [sid, sp] : world.spawns) {
+            if (!sp.is_npc || sp.is_corpse || sp.class_id != 41) continue;
+            if (shop_.tried_bridle_vendors.contains(sid)) continue;
+            const float d = game::player_distance(&sp.position, &me->position, 1.0f);
+            if (d > 400.0f) continue;
+            const std::string low = lower_s(game::display_name(sp.name));
+            if (low.find("horse") != std::string::npos || low.find("stable") != std::string::npos ||
+                low.find("mount") != std::string::npos || low.find("bridle") != std::string::npos) {
+                if (d < horse_dist) { horse_dist = d; horse_id = sid; }
+            }
+            if (d < next_dist) { next_dist = d; next_id = sid; }
+        }
+        const std::uint32_t pick = horse_id != 0 ? horse_id : next_id;
+        if (pick == 0 || shop_.tried_bridle_vendors.size() >= 6) {
+            finish_shop();
+            return;
+        }
+        shop_.vendor_id = pick;
+        shop_.tried_bridle_vendors.insert(pick);
+        shop_.phase = ShopRoutineState::Phase::WalkToBridleVendor;
+        shop_.step_ms = now_ms;
+        if (nav_) nav_->go_to_spawn(pick, 10.0f);
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::WalkToBridleVendor) {
+        if (!world.spawns.contains(shop_.vendor_id)) {
+            shop_.phase = ShopRoutineState::Phase::FindBridleVendor;
+            return;
+        }
+        const auto& vsp = world.spawns.at(shop_.vendor_id);
+        const float dist = game::player_distance(&vsp.position, &me->position, 1.0f);
+        if (dist <= 16.0f) {
+            if (nav_ && nav_->has_goal()) nav_->stop("");
+            conn_->set_target(shop_.vendor_id);
+            conn_->open_merchant(shop_.vendor_id);
+            shop_.phase = ShopRoutineState::Phase::OpenBridleVendor;
+            shop_.step_ms = now_ms;
+        } else if (nav_ && !nav_->has_goal() && (now_ms - shop_.step_ms) >= 1500) {
+            shop_.step_ms = now_ms;
+            nav_->go_to_spawn(shop_.vendor_id, 10.0f);
+        }
+        return;
+    }
+
+    if (shop_.phase == ShopRoutineState::Phase::OpenBridleVendor) {
+        if (conn_->merchant() && conn_->merchant()->open && !conn_->merchant()->items.empty()) {
+            shop_.phase = ShopRoutineState::Phase::BuyBridle;
+            shop_.step_ms = now_ms;
+            return;
+        }
+        if ((now_ms - shop_.step_ms) >= 5000) {
+            shop_.phase = ShopRoutineState::Phase::FindBridleVendor;
+            shop_.step_ms = now_ms;
         }
     }
 }

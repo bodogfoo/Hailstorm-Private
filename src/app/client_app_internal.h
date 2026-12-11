@@ -583,6 +583,13 @@ public:
         automation_->hooks().add_command(plugin::Hooks::kClient, "/autoaa", [this](std::string_view args) {
             run_slash_auto_aa(args);
         });
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/sellgems", [this](std::string_view) {
+            start_shop_routine();
+        });
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/gearaudit", [this](std::string_view) {
+            last_auto_equip_scan_ms_ = 0;
+            if (conn_) conn_->show_chat("Gear Audit: scanning inventory for armor & weapon upgrades...", 15);
+        });
         auto toggle_lineups = [this](std::string_view) {
             if (ui_api_) ui_api_->toggle("SpellLineupsWnd");
         };
@@ -1325,8 +1332,33 @@ private:
         std::uint64_t started_ms = 0;
     };
     PocketPorterState pocket_porter_{};
+    struct ShopRoutineState {
+        enum class Phase : std::uint8_t {
+            Idle,
+            WaitZoneQrg,
+            WalkToVendor,
+            OpenVendor,
+            SellGems,
+            BuyNoobieV2,
+            FindBridleVendor,
+            WalkToBridleVendor,
+            OpenBridleVendor,
+            BuyBridle,
+        };
+        Phase phase = Phase::Idle;
+        std::uint32_t vendor_id = 0;
+        std::unordered_set<std::uint32_t> tried_bridle_vendors;
+        int gems_sold = 0;
+        bool bought_noobie_v2 = false;
+        bool bought_bridle = false;
+        std::uint64_t step_ms = 0;
+        std::uint64_t started_ms = 0;
+    };
+    ShopRoutineState shop_{};
     void start_pocket_porter(std::string dest_zone, std::string move_target = {}, bool stop_at_entrance = false);
     void tick_pocket_porter(std::uint64_t now_ms);
+    void start_shop_routine();
+    void tick_shop_routine(std::uint64_t now_ms);
     void scan_epic_self();
     void on_too_far_to_loot();
     void on_corpse_busy();

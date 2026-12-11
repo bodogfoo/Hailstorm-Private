@@ -153,6 +153,8 @@ void apply_ini_to_profile(const IniFile& ini, CombatProfile& p, bool override_mo
     if (auto v = get_str("Movement", "pause_on_manual_move")) p.pause_on_manual_move = parse_bool_val(*v, p.pause_on_manual_move);
     if (auto v = get_str("Movement", "manual_override_cooldown_ms")) p.manual_override_cooldown_ms = parse_u64_val(*v, p.manual_override_cooldown_ms);
 
+    if (auto v = get_str("Pull", "pull_radius")) p.pull_radius = std::clamp(parse_float_val(*v, p.pull_radius), 15.0f, 1000.0f);
+
     if (auto v = get_str("Safety", "retreat_hp_pct")) p.retreat_hp_pct = std::clamp(parse_int_val(*v, p.retreat_hp_pct), 0, 95);
     if (auto v = get_str("Safety", "retreat_distance")) p.retreat_distance = std::max(5.0f, parse_float_val(*v, p.retreat_distance));
     if (auto v = get_str("Safety", "stop_cast_on_retreat")) p.stop_cast_on_retreat = parse_bool_val(*v, p.stop_cast_on_retreat);
@@ -347,6 +349,21 @@ CombatProfile make_nec_profile() {
         r.cooldown_ms = 18000;
         r.require_buff_missing = true;
         r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "PetHaste";
+        r.spell_name = "Glyph of Darkness|Rune of Death|Augmentation of Death|Augment Death|Intensify Death";
+        r.preferred_gem = 7;
+        r.target = TargetKind::Pet;
+        r.combat_condition = CombatCondition::Always;
+        r.priority = 76;
+        r.min_mana_pct = 15;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 60000;
+        r.require_buff_missing = true;
+        r.detrimental = false;
         p.rules.push_back(std::move(r));
     }
     {
@@ -807,7 +824,7 @@ CombatProfile make_enc_profile() {
     set_gem(p, 2, "Howl of Tashan|Tashanian|Tashania|Tashani|Tashina", true);
     set_gem(p, 3, "Desolate Deeds|Forlorn Deeds|Shiftless Deeds|Tepid Deeds", true);
     set_gem(p, 4, "Synapsis Spasm|Madness of Ikkibi|Dementia|Chaotic Feedback", false);
-    set_gem(p, 5, "Boon of the Garou|Speed of Salik|Vallon's Quickening|Swift Like the Wind|Alacrity", false);
+    set_gem(p, 5, "Hastening of Salik|Vallon's Quickening|Speed of Vallon|Speed of Salik|Visions of Grandeur|Boon of the Garou|Swift Like the Wind|Celerity|Alacrity", true);
     set_gem(p, 6, "Mana Flare|Clarity II|Clarity|Breeze", false);
     set_gem(p, 7, "Recant Magic|Pillage Enchantment|Nullify Magic|Cancel Magic", false);
     set_gem(p, 8, "Ancient: Neurosis|Insanity|Dementing Visions", false);
@@ -824,6 +841,21 @@ CombatProfile make_enc_profile() {
         r.max_range = 180.0f;
         r.cooldown_ms = 2000;
         r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "GroupHaste";
+        r.spell_name = "Hastening of Salik|Vallon's Quickening|Speed of Vallon|Speed of Salik|Visions of Grandeur|Boon of the Garou|Swift Like the Wind|Celerity|Alacrity";
+        r.preferred_gem = 6;
+        r.target = TargetKind::GroupTank;
+        r.combat_condition = CombatCondition::Always;
+        r.priority = 96;
+        r.min_mana_pct = 10;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 60000;
+        r.require_buff_missing = true;
+        r.detrimental = false;
         p.rules.push_back(std::move(r));
     }
     {
@@ -891,16 +923,189 @@ CombatProfile make_enc_profile() {
     return p;
 }
 
+CombatProfile make_mag_profile() {
+    CombatProfile p;
+    p.profile_name = "Magician Native Default";
+    p.class_short = "MAG";
+    p.role = "ranged_dps";
+    p.mode = "assist";
+    p.auto_loadout = true;
+    p.rememorize_missing = true;
+    p.allow_melee_attack = false;
+    p.allow_pet_attack = true;
+    p.use_abilities = true;
+
+    p.assist_target = "main_assist";
+    p.follow_target = "main_tank";
+    p.follow_distance = 18.0f;
+    p.movement_mode = MovementMode::RangedRange;
+    p.assist_range = 90.0f;
+    p.ranged_min_range = 20.0f;
+    p.ranged_max_range = 135.0f;
+    p.disengage_distance = 175.0f;
+    p.retreat_hp_pct = 18;
+    p.retreat_distance = 45.0f;
+
+    set_gem(p, 0, "Bolt of Jerikor|Firebolt of Tallon|Spear of Ro|Sun Vortex|Shock of Fiery Blades|Burst of Flame", true);
+    set_gem(p, 1, "Fickle Fire|Star Strike|Shock of Steel|Flame Bolt", false);
+    set_gem(p, 2, "Elemental Fury|Burnout VI|Burnout V|Burnout IV|Burnout III|Burnout II|Burnout", true);
+    set_gem(p, 3, "Renewal of Jerikor|Planar Renewal|Renew Elements|Renew Summoning", false);
+    set_gem(p, 4, "Circle of Fireskin|Fireskin|Maelstrom of Ro|Shield of Lava|Flame Shield", false);
+    set_gem(p, 5, "Child of Fire|Child of Water|Child of Earth|Child of Wind|Servant of Marr|Greater Vocaration: Fire|Vocarate: Fire", false);
+
+    {
+        CombatSpellRule r;
+        r.name = "PetAttack";
+        r.spell_name = "Pet Attack";
+        r.action_kind = SpellActionKind::PetAttack;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 98;
+        r.max_range = 200.0f;
+        r.cooldown_ms = 2500;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "PetHaste";
+        r.spell_name = "Elemental Fury|Burnout VI|Burnout V|Burnout IV|Burnout III|Burnout II|Burnout";
+        r.preferred_gem = 3;
+        r.target = TargetKind::Pet;
+        r.combat_condition = CombatCondition::Always;
+        r.priority = 92;
+        r.min_mana_pct = 10;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 60000;
+        r.require_buff_missing = true;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "PetHeal";
+        r.spell_name = "Renewal of Jerikor|Planar Renewal|Renew Elements|Renew Summoning";
+        r.preferred_gem = 4;
+        r.target = TargetKind::Pet;
+        r.combat_condition = CombatCondition::Always;
+        r.priority = 90;
+        r.min_mana_pct = 10;
+        r.target_max_hp_pct = 55;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 4000;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "PrimaryNuke";
+        r.spell_name = "Bolt of Jerikor|Firebolt of Tallon|Spear of Ro|Sun Vortex|Shock of Fiery Blades|Burst of Flame";
+        r.preferred_gem = 1;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 85;
+        r.min_mana_pct = 10;
+        r.max_range = 180.0f;
+        r.cooldown_ms = 3500;
+        r.detrimental = true;
+        p.rules.push_back(std::move(r));
+    }
+    {
+        CombatSpellRule r;
+        r.name = "DamageShield";
+        r.spell_name = "Circle of Fireskin|Fireskin|Maelstrom of Ro|Shield of Lava|Flame Shield";
+        r.preferred_gem = 5;
+        r.target = TargetKind::GroupTank;
+        r.combat_condition = CombatCondition::OutOfCombatOnly;
+        r.priority = 55;
+        r.min_mana_pct = 20;
+        r.max_range = 100.0f;
+        r.cooldown_ms = 60000;
+        r.require_buff_missing = true;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    }
+    return p;
+}
+
+CombatProfile make_brd_profile() {
+    CombatProfile p;
+    p.profile_name = "Bard Native Default";
+    p.class_short = "BRD";
+    p.role = "melee_dps";
+    p.mode = "assist";
+    p.auto_loadout = true;
+    p.rememorize_missing = true;
+    p.allow_melee_attack = true;
+    p.allow_pet_attack = false;
+    p.use_abilities = true;
+
+    p.assist_target = "main_assist";
+    p.follow_target = "main_tank";
+    p.follow_distance = 15.0f;
+    p.movement_mode = MovementMode::Follow;
+    p.assist_range = 85.0f;
+    p.melee_range = 12.0f;
+    p.disengage_distance = 140.0f;
+    p.retreat_hp_pct = 15;
+    p.retreat_distance = 35.0f;
+
+    // 4-song combat twist: Haste + Melee/Overhaste + Regen/Mana + Arcane Aria/Utility
+    set_gem(p, 0, "War March of Muram|War March of the Mastruq|Warsong of Zek|McVaxius' Rousing Rondo|Verses of Victory|Anthem de Arms", true);
+    set_gem(p, 1, "Warsong of the Vah Shir|Rizlona's Call of Flame|Echo of the Trusik|Song of the Storm|Chant of Battle", true);
+    set_gem(p, 2, "Chorus of Marr|Cantata of Life|Cantata of Replenishment|Chorus of Replenishment|Hymn of Restoration", true);
+    set_gem(p, 3, "Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus", false);
+
+    auto add_song = [&](std::string name, std::string spec, int gem, int prio, CombatCondition cond) {
+        CombatSpellRule r;
+        r.name = std::move(name);
+        r.spell_name = std::move(spec);
+        r.preferred_gem = gem;
+        r.target = TargetKind::Self;
+        r.combat_condition = cond;
+        r.priority = prio;
+        r.min_mana_pct = 0;
+        r.max_range = 200.0f;
+        r.cooldown_ms = 11000; // 4 songs x 3s cast = 12s twist cycle
+        r.require_buff_missing = false;
+        r.detrimental = false;
+        p.rules.push_back(std::move(r));
+    };
+    add_song("SongHaste", "War March of Muram|War March of the Mastruq|Warsong of Zek|McVaxius' Rousing Rondo|Verses of Victory|Anthem de Arms",
+             1, 100, CombatCondition::InCombatOnly);
+    add_song("SongMelee", "Warsong of the Vah Shir|Rizlona's Call of Flame|Echo of the Trusik|Song of the Storm|Chant of Battle",
+             2, 96, CombatCondition::InCombatOnly);
+    add_song("SongRegen", "Chorus of Marr|Cantata of Life|Cantata of Replenishment|Chorus of Replenishment|Hymn of Restoration",
+             3, 92, CombatCondition::Always);
+    add_song("SongAria", "Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus",
+             4, 88, CombatCondition::InCombatOnly);
+
+    {
+        CombatSpellRule r;
+        r.name = "Kick";
+        r.spell_name = "Kick";
+        r.action_kind = SpellActionKind::CombatAbility;
+        r.target = TargetKind::HostileTarget;
+        r.combat_condition = CombatCondition::EngagedTargetOnly;
+        r.priority = 80;
+        r.max_range = 14.0f;
+        r.cooldown_ms = 6000;
+        p.rules.push_back(std::move(r));
+    }
+    return p;
+}
+
 CombatProfile default_combat_profile_for_class(std::string_view class_short) {
     const std::string cls = upper_copy(trim_copy(class_short));
     if (cls == "NEC") return make_nec_profile();
     if (cls == "ENC") return make_enc_profile();
+    if (cls == "MAG") return make_mag_profile();
+    if (cls == "BRD") return make_brd_profile();
     if (cls == "ROG") return make_rog_profile();
     if (cls == "CLR") return make_clr_profile();
     if (cls == "WAR") return make_war_profile();
 
     // Clean general fallback profiles for other EQ classes.
-    if (cls == "SHD" || cls == "PAL" || cls == "MNK" || cls == "BER" || cls == "RNG" || cls == "BST" || cls == "BRD") {
+    if (cls == "SHD" || cls == "PAL" || cls == "MNK" || cls == "BER" || cls == "RNG" || cls == "BST") {
         CombatProfile p = make_war_profile();
         p.class_short = cls.empty() ? "WAR" : cls;
         p.profile_name = p.class_short + " Native Default";
@@ -1007,6 +1212,8 @@ bool save_combat_profile(const CombatProfile& profile, const fs::path& path, std
     ini.set("Movement", "melee_behind", profile.melee_behind ? "true" : "false");
     ini.set("Movement", "pause_on_manual_move", profile.pause_on_manual_move ? "true" : "false");
     ini.set("Movement", "manual_override_cooldown_ms", std::to_string(profile.manual_override_cooldown_ms));
+
+    ini.set("Pull", "pull_radius", format_float(profile.pull_radius));
 
     ini.set_int("Safety", "retreat_hp_pct", profile.retreat_hp_pct);
     ini.set("Safety", "retreat_distance", format_float(profile.retreat_distance));
