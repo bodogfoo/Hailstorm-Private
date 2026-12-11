@@ -689,6 +689,8 @@ void NavMesh::mark_areas(int tx, int ty, const std::function<Area(const glm::vec
         for (int v = 0; v < poly.vertCount; ++v) c += to_world(&tile->verts[poly.verts[v] * 3]);
         c /= static_cast<float>(poly.vertCount);
         Area a = classify(c + glm::vec3(0.0f, 0.0f, lift));
+        // Shallow water / wading floor: water right above the polygon (c + 0.5) even if c + lift clears the surface.
+        if (a == Area::Ground && classify(c + glm::vec3(0.0f, 0.0f, 0.5f)) == Area::Water) a = Area::Water;
         // A water surface's polygon has air over it and water just under it.
         if (a == Area::Ground && classify(c - glm::vec3(0.0f, 0.0f, 1.5f)) == Area::Water) a = Area::Water;
         std::uint16_t flags = a == Area::Water      ? kFlagSwim
