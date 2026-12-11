@@ -3105,6 +3105,27 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         epic_handoff_corpse_id_ = 0;
     }
     if (best_id == 0) {
+        if (forced && (now_ms - last_epic_loot_attempt_ms_) >= 3000) {
+            last_epic_loot_attempt_ms_ = now_ms;
+            int total_corpses = 0;
+            float nearest_corpse_dist = 1e9f;
+            std::string nearest_corpse_name;
+            for (const auto& [sid, sp] : world.spawns) {
+                if (!sp.is_corpse) continue;
+                ++total_corpses;
+                const float d = game::player_distance(&sp.position, &me->position, 1.2f);
+                if (d < nearest_corpse_dist) {
+                    nearest_corpse_dist = d;
+                    nearest_corpse_name = sp.name;
+                }
+            }
+            log::info("[epic_loot] char={} forced check found best_id=0 (corpses_in_zone={} nearest=\"{}\" dist={:.1f} dry_run={} in_combat={} invis={})",
+                      conn_->character_name(), total_corpses, nearest_corpse_name,
+                      total_corpses > 0 ? nearest_corpse_dist : -1.0f,
+                      epic_manager_->policy().dry_run ? 1 : 0,
+                      conn_->in_combat() ? 1 : 0,
+                      me->invis_rank);
+        }
         if (epic_walking_corpse_id_ != 0 && nav_ && nav_->has_goal()) nav_->stop("");
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
@@ -3120,12 +3141,15 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     const bool arrived_at_corpse =
         nav_ && epic_walking_corpse_id_ == best_id && !nav_->has_goal() &&
         (now_ms - last_epic_corpse_nav_ms_) >= 300;
-    if (best_dist <= 8.0f || (arrived_at_corpse && best_dist <= best_max_reach)) {
+    const float direct_loot_dist = std::min(16.0f, best_max_reach - 2.0f);
+    if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= best_max_reach)) {
         if (nav_ && nav_->has_goal()) nav_->stop("Reached corpse for epic loot");
         if ((now_ms - last_epic_loot_attempt_ms_) >= 1500) {
             epic_walking_corpse_id_ = 0;
             last_epic_loot_attempt_ms_ = now_ms;
             epic_auto_loot_opened_corpse_id_ = best_id;
+            log::info("[epic_loot] char={} opening corpse {} (dist={:.1f}, max_reach={:.1f}, forced={})",
+                      conn_->character_name(), best_id, best_dist, best_max_reach, forced ? 1 : 0);
             conn_->set_target(best_id);
             conn_->loot(best_id);
         } else {
@@ -4317,6 +4341,10 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
         corpse_busy_until_ms_.clear();
         peer_corpse_locked_until_ms_.clear();
         corpse_first_seen_ms_.clear();
+        epic_locked_corpse_id_ = 0;
+        epic_auto_loot_opened_corpse_id_ = 0;
+        epic_walking_corpse_id_ = 0;
+        last_epic_loot_attempt_ms_ = 0;
         loot_busy_pause_until_ms_ = 0;
         force_epic_corpse_check_until_ms_ = game_now_ms + 20000;
         if (act == "check_corpses_all" && bus_.connected()) {
