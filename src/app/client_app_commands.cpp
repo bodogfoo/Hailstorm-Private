@@ -3594,11 +3594,11 @@ void ClientApp::tick_auto_group_reform(std::uint64_t now_ms) {
     last_group_reform_ms_ = now_ms;
     if ((now_ms - last_group_invite_sent_ms_) < 1500) return;
 
-    // 3a. Group reform:
-    // - If we are in a WRONG/stale group (our current group leader is NOT in our configured profile
-    //   and our real designated leader is online), disband so our real group leader can invite us back.
-    // - If ungrouped, only the designated leader invites; if grouped, the current group leader invites.
-    if (my_profile && expected_members.size() > 1) {
+    const auto& raid = conn_->raid();
+
+    // 3a. Standalone Group reform (only when NOT in a raid — inside a raid, EQ forbids /invite between
+    //     raid members and requires the Raid Leader to move members via raid_move_group instead).
+    if (!raid.active && my_profile && expected_members.size() > 1) {
         const auto& grp = conn_->group();
         if (grp.active && !designated_leader.empty() && !iequals(designated_leader, my_name) &&
             online_peers.contains(lower_str(designated_leader))) {
@@ -3638,24 +3638,90 @@ void ClientApp::tick_auto_group_reform(std::uint64_t now_ms) {
         }
     }
 
-    // 3b. Raid reform: if we are the active Raid Leader, invite any online box peer not currently in the raid.
-    const auto& raid = conn_->raid();
-    if (raid.active && iequals(raid.leader, my_name) && bus_.connected()) {
-        for (const auto& p : bus_.cached_roster()) {
-            if (!p.online || p.connection_state != "in_game" || p.character_name.empty()) continue;
-            if (iequals(p.character_name, my_name)) continue;
-            const bool in_raid = std::any_of(raid.members.begin(), raid.members.end(),
-                                             [&](const auto& m) { return iequals(m.name, p.character_name); });
-            if (in_raid) continue;
-            const std::string plow = lower_str(p.character_name);
-            const auto it = raid_invite_cooldowns_.find(plow);
-            if (it != raid_invite_cooldowns_.end() && (now_ms - it->second) < 15000) continue;
-            raid_invite_cooldowns_[plow] = now_ms;
-            last_group_invite_sent_ms_ = now_ms;
-            log::info("[autogroup] char={} (Raid Leader) inviting missing raid member {}",
-                      my_name, p.character_name);
-            conn_->raid_invite(p.character_name);
-            return;
+    // 3b. Raid reform (Raid Leader only):
+    //     - Invite any online box peer not currently in the raid.
+    //     - Move any raid member who is ungrouped or in the wrong raid group into their configured
+    //       group's raid group (matching their mq_group1..4 profile leader's group).
+    if (raid.active && iequals(raid.leader, my_name)) {
+        // First: invite missing online peers into the raid.
+        if (bus_.connected()) {
+            for (const auto& p : bus_.cached_roster()) {
+                if (!p.online || p.connection_state != "in_game" || p.character_name.empty()) continue;
+                if (iequals(p.character_name, my_name)) continue;
+                if (raid.is_member(p.character_name)) continue;
+                const std::string plow = lower_str(p.character_name);
+                const auto it = raid_invite_cooldowns_.find(plow);
+                if (it != raid_invite_cooldowns_.end() && (now_ms - it->second) < 15000) continue;
+                raid_invite_cooldowns_[plow] = now_ms;
+                last_group_invite_sent_ms_ = now_ms;
+                log::info("[autogroup] char={} (Raid Leader) inviting missing raid member {}",
+                          my_name, p.character_name);
+                conn_->raid_invite(p.character_name);
+                return;
+            }
+        }
+
+        // Second: move any ungrouped or misplaced raid member into their configured mq_group1..4 group.
+        auto find_raid_member = [&](const std::string& who) -> const game::RaidMember* {
+            for (const auto& m : raid.members) {
+                if (iequals(m.name, who)) return &m;
+            }
+            return nullptr;
+        };
+        auto group_count_in_raid = [&](std::uint32_t g) -> int {
+            int n = 0;
+            for (const auto& m : raid.members) {
+                if (m.group == g) ++n;
+            }
+            return n;
+        };
+        for (const auto& gp : loaded_group_profiles_) {
+            const std::string id_low = lower_str(gp.id);
+            if (!id_low.starts_with("mq_group")) continue;
+            std::string gp_leader;
+            std::vector<std::string> gp_members;
+            for (const auto& s : gp.slots) {
+                if (!s.enabled || s.character.empty()) continue;
+                gp_members.push_back(s.character);
+                if (gp_leader.empty() && !s.group_leader.empty()) gp_leader = s.group_leader;
+            }
+            if (gp_leader.empty() && !gp_members.empty()) gp_leader = gp_members.front();
+            if (gp_members.empty()) continue;
+
+            // Default 0-based raid group from profile name (mq_group1 -> 0, mq_group2 -> 1, ...).
+            std::uint32_t target_group = 0xffffffff;
+            if (const auto* lm = find_raid_member(gp_leader); lm && lm->group < 12) {
+                target_group = lm->group;
+            } else {
+                // Fall back to any member of this profile already in a valid raid group, else profile index.
+                for (const auto& mem : gp_members) {
+                    if (const auto* rm = find_raid_member(mem); rm && rm->group < 12) {
+                        target_group = rm->group;
+                        break;
+                    }
+                }
+                if (target_group >= 12 && id_low.size() > 8 && std::isdigit(static_cast<unsigned char>(id_low[8]))) {
+                    const int idx = (id_low[8] - '1');
+                    if (idx >= 0 && idx < 12) target_group = static_cast<std::uint32_t>(idx);
+                }
+            }
+            if (target_group >= 12) continue;
+            if (group_count_in_raid(target_group) >= game::kGroupSlots) continue;
+
+            for (const auto& mem : gp_members) {
+                const auto* rm = find_raid_member(mem);
+                if (!rm) continue;
+                if (rm->group == target_group) continue;
+                const std::string mkey = "move:" + lower_str(mem);
+                const auto it = raid_invite_cooldowns_.find(mkey);
+                if (it != raid_invite_cooldowns_.end() && (now_ms - it->second) < 10000) continue;
+                raid_invite_cooldowns_[mkey] = now_ms;
+                last_group_invite_sent_ms_ = now_ms;
+                log::info("[autogroup] char={} (Raid Leader) moving {} into raid group {} (profile={}, leader={})",
+                          my_name, rm->name, target_group + 1, gp.id, gp_leader);
+                conn_->raid_move_group(rm->name, static_cast<std::int32_t>(target_group));
+                return;
+            }
         }
     }
 }
