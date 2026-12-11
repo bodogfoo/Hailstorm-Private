@@ -4293,14 +4293,21 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
         return true;
     }
     if (act == "check_corpses" || act == "check_corpses_all") {
+        const auto game_now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
         recently_looted_corpses_.clear();
-        force_epic_corpse_check_until_ms_ = now_ms + 15000;
+        corpse_busy_until_ms_.clear();
+        peer_corpse_locked_until_ms_.clear();
+        corpse_first_seen_ms_.clear();
+        loot_busy_pause_until_ms_ = 0;
+        force_epic_corpse_check_until_ms_ = game_now_ms + 20000;
         if (act == "check_corpses_all" && bus_.connected()) {
             ipc::CommandPacket pkt;
             pkt.scope = ipc::CommandScope::AllExceptSelf;
             pkt.command = "/epic check_corpses";
             bus_.send_command(std::move(pkt));
         }
+        log::info("[epic_loot] char={} triggered {} (force window 20s)",
+                  conn_ ? conn_->character_name() : "", act);
         out_msg = "All connected characters checking nearby corpses (moving to range & looting)...";
         return true;
     }
