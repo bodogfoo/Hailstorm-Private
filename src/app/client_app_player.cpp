@@ -1068,12 +1068,22 @@ void ClientApp::update_player(float dt) {
             } else {
                 stuck_since_ = -1.0;
             }
-            const bool water_trapped =
-                in_water &&
-                (water_escape_attempt_ >= 1 || (qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 5.0));
-            const bool nav_trapped = trying_to_move && stuck_since_ >= 0.0 && (nav_now - stuck_since_) >= 10.0;
+            std::string zname = conn_->world().zone_short_name;
+            for (char& c : zname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool in_qrg = (zname == "qrg");
+
+            const bool water_trapped = in_qrg
+                ? (in_water &&
+                   (water_escape_attempt_ >= 1 || (qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 5.0)))
+                : (in_water && trying_to_move &&
+                   (water_escape_attempt_ >= 3 || (qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 15.0)));
+            const double nav_stuck_limit = in_qrg ? 10.0 : 18.0;
+            const bool nav_trapped =
+                trying_to_move && stuck_since_ >= 0.0 && (nav_now - stuck_since_) >= nav_stuck_limit;
             // Expose live stuck state over IPC so all clients show a clickable "Stuck Toon" popup button.
-            if (water_trapped || (in_water && qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 4.0)) {
+            if (water_trapped ||
+                (in_water && (in_qrg || trying_to_move) && qrg_in_water_since_ >= 0.0 &&
+                 (nav_now - qrg_in_water_since_) >= 4.0)) {
                 nav_stuck_reason_ = "water";
             } else if (trying_to_move && stuck_since_ >= 0.0 && (nav_now - stuck_since_) >= 6.0) {
                 nav_stuck_reason_ = "nav";
@@ -1081,52 +1091,48 @@ void ClientApp::update_player(float dt) {
                 nav_stuck_reason_.clear();
             }
             if ((water_trapped || nav_trapped) && nav_now >= stuck_gate_cooldown_until_) {
-                std::string zname = conn_->world().zone_short_name;
-                for (char& c : zname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (zname == "qrg") {
-                    auto is_noobie_v1 = [](const std::string& name) {
-                        std::string low = name;
-                        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                        return low == "noobie item v1";
-                    };
-                    std::optional<net::ItemSlot> v1_slot;
-                    for (const auto& [key, item] : conn_->inventory().items()) {
-                        if (key.first != net::kInvPossessions) continue;
-                        if (is_noobie_v1(item.name)) {
-                            v1_slot = net::ItemSlot::possessions(key.second);
+                auto is_noobie_v1 = [](const std::string& name) {
+                    std::string low = name;
+                    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    return low == "noobie item v1";
+                };
+                std::optional<net::ItemSlot> v1_slot;
+                for (const auto& [key, item] : conn_->inventory().items()) {
+                    if (key.first != net::kInvPossessions) continue;
+                    if (is_noobie_v1(item.name)) {
+                        v1_slot = net::ItemSlot::possessions(key.second);
+                        break;
+                    }
+                    for (const auto& b : item.contents) {
+                        if (is_noobie_v1(b.item.name)) {
+                            v1_slot = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
                             break;
                         }
-                        for (const auto& b : item.contents) {
-                            if (is_noobie_v1(b.item.name)) {
-                                v1_slot = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
-                                break;
-                            }
-                        }
-                        if (v1_slot) break;
                     }
-                    if (v1_slot) {
-                        if (nav_ && nav_->has_goal()) nav_->stop("");
-                        mk.forward = false;
-                        mk.back = false;
-                        mk.strafe_left = false;
-                        mk.strafe_right = false;
-                        mk.jump = false;
-                        movement_.set_autorun(0);
-                        if (conn_->sitting()) conn_->set_sitting(false);
-                        stuck_gate_from_ = feet_;
-                        stuck_gate_hold_until_ = nav_now + 4.5;
-                        stuck_gate_cooldown_until_ = nav_now + 20.0;
-                        stuck_since_ = -1.0;
-                        qrg_in_water_since_ = -1.0;
-                        water_escape_state_ = WaterEscapeState::Idle;
-                        water_escape_since_ = -1.0;
-                        water_escape_attempt_ = 0;
-                        log::info("[stuck] char={} {} at ({:.1f}, {:.1f}, {:.1f}) in qrg -> clicking \"Noobie Item v1\" (slot {}/{})",
-                                  conn_->character_name(), water_trapped ? "in water" : "stuck",
-                                  feet_.x, feet_.y, feet_.z, v1_slot->slot, v1_slot->sub);
-                        conn_->show_chat("Stuck in water — casting Noobie Item v1 to teleport to safe area...", 15);
-                        conn_->use_item(*v1_slot);
-                    }
+                    if (v1_slot) break;
+                }
+                if (v1_slot) {
+                    if (nav_ && nav_->has_goal()) nav_->stop("");
+                    mk.forward = false;
+                    mk.back = false;
+                    mk.strafe_left = false;
+                    mk.strafe_right = false;
+                    mk.jump = false;
+                    movement_.set_autorun(0);
+                    if (conn_->sitting()) conn_->set_sitting(false);
+                    stuck_gate_from_ = feet_;
+                    stuck_gate_hold_until_ = nav_now + 4.5;
+                    stuck_gate_cooldown_until_ = nav_now + 20.0;
+                    stuck_since_ = -1.0;
+                    qrg_in_water_since_ = -1.0;
+                    water_escape_state_ = WaterEscapeState::Idle;
+                    water_escape_since_ = -1.0;
+                    water_escape_attempt_ = 0;
+                    log::info("[stuck] char={} {} at ({:.1f}, {:.1f}, {:.1f}) in {} -> clicking \"Noobie Item v1\" (slot {}/{})",
+                              conn_->character_name(), water_trapped ? "in water" : "stuck",
+                              feet_.x, feet_.y, feet_.z, zname.empty() ? "?" : zname, v1_slot->slot, v1_slot->sub);
+                    conn_->show_chat("Stuck with no manual intervention — casting Noobie Item v1 to evacuate to Surefall Glade...", 15);
+                    conn_->use_item(*v1_slot);
                 }
             }
         } else {
