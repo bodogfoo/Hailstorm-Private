@@ -853,9 +853,13 @@ void ClientApp::update_player(float dt) {
             }
         }
         // Water-obstacle escape: if a character is auto-following or navigating in water and stalls
-        // against a bank, fountain lip, or submerged ledge, look UP + push forward + jump so EQ's
-        // DoSwimJump pops them out onto dry land instead of getting stuck.
-        const bool in_water = (motion_body_wet_ >= 5 || assets::is_water_type(motion_head_wet_));
+        // against a bank, dock overhang, piling, or submerged ledge:
+        //  - 0.45s..1.4s: look UP + forward + jump (climbs straight out of normal banks/ledges).
+        //  - 1.4s+: repeating 2.2s cycle: back up + strafe sideways for 0.7s to clear dock overhangs/pilings,
+        //    then look UP + forward + jump for 1.5s to swim-jump onto the dock/shore.
+        const bool in_water =
+            (motion_body_wet_ >= 5 || assets::is_water_type(motion_head_wet_) ||
+             (zone_ && !zone_->regions.empty() && zone_->regions.lookup(feet_).is_water()));
         const bool auto_moving_water = (follow_move_ || nav_active_move) && !player_moved;
         if (in_water && auto_moving_water) {
             if (water_escape_since_ < 0.0 ||
@@ -864,15 +868,32 @@ void ClientApp::update_player(float dt) {
                 water_escape_since_ = nav_now;
             } else {
                 const double stuck_secs = nav_now - water_escape_since_;
-                if (stuck_secs >= 0.45) {
-                    pitch_ = 1.05f; // look up to trigger DoSwimJump
+                if (stuck_secs >= 0.45 && stuck_secs < 1.4) {
+                    pitch_ = 1.15f; // look up to trigger DoSwimJump
                     mk.forward = true;
                     mk.jump = true;
                     water_escape_pitched_ = true;
-                    if (stuck_secs >= 1.6) {
-                        const int phase = static_cast<int>((stuck_secs - 1.6) / 0.6) % 2;
-                        mk.strafe_left = (phase == 0);
-                        mk.strafe_right = (phase == 1);
+                } else if (stuck_secs >= 1.4) {
+                    const double elapsed = stuck_secs - 1.4;
+                    const int cycle_idx = static_cast<int>(elapsed / 2.2);
+                    const double phase_t = elapsed - static_cast<double>(cycle_idx) * 2.2;
+                    water_escape_pitched_ = true;
+                    if (phase_t < 0.7) {
+                        // Back out from under dock overhang and slide past pilings.
+                        pitch_ = 0.0f;
+                        mk.forward = false;
+                        mk.back = true;
+                        mk.jump = false;
+                        mk.strafe_left = (cycle_idx % 2 == 0);
+                        mk.strafe_right = (cycle_idx % 2 == 1);
+                    } else {
+                        // Now clear of overhang: look strongly UP + push forward + jump to climb out.
+                        pitch_ = 1.2f;
+                        mk.back = false;
+                        mk.forward = true;
+                        mk.jump = true;
+                        mk.strafe_left = false;
+                        mk.strafe_right = false;
                     }
                 }
             }
