@@ -712,9 +712,12 @@ void NavMesh::make_filter(const PathOptions& opt, dtQueryFilter& f) const {
     f.setExcludeFlags(exclude);
     f.setAreaCost(static_cast<int>(Area::Ground), 1.0f);
     f.setAreaCost(static_cast<int>(Area::PvP), 1.0f);
-    f.setAreaCost(static_cast<int>(Area::Water), 3.0f);
-    f.setAreaCost(static_cast<int>(Area::Lava), 20.0f);
-    f.setAreaCost(static_cast<int>(Area::Jump), 2.0f); // a drop: taken when it saves the long way round
+    // Strongly prefer dry land over swimming (30x) and ledge drops (8x) so paths route around ponds,
+    // docks, and bridges instead of jumping into water traps, while still allowing swimming when no
+    // dry route exists or when exiting water at the nearest shore.
+    f.setAreaCost(static_cast<int>(Area::Water), 30.0f);
+    f.setAreaCost(static_cast<int>(Area::Lava), 50.0f);
+    f.setAreaCost(static_cast<int>(Area::Jump), 8.0f);
     // A zone line's volume is crossed only when there is no other way (or allowed): stepping in leaves the zone.
     f.setAreaCost(static_cast<int>(Area::ZoneLine), opt.allow_zone_lines ? 1.0f : 1000.0f);
 }
@@ -801,7 +804,10 @@ std::unordered_set<dtPolyRef> reachable_from(const dtNavMesh& mesh, dtPolyRef st
 
 PathResult NavMesh::find_path(const glm::vec3& from, const glm::vec3& to, const PathOptions& opt) const {
     PathResult r;
-    if (!query_) return r;
+    if (!query_) {
+        r.fail_reason = "no navmesh query";
+        return r;
+    }
     dtQueryFilter f;
     make_filter(opt, f);
     const float ext[3] = {4.0f, 12.0f, 4.0f};
@@ -812,17 +818,27 @@ PathResult NavMesh::find_path(const glm::vec3& from, const glm::vec3& to, const 
         // Off the mesh at the start (swimming high over the floor, or falling): from the nearest polygon further
         // off, mostly under it. Kedge Keep's arrivals float some 26 over the floor of its entry room.
         const float far[3] = {8.0f, kStartReachDown, 8.0f};
-        if (dtStatusFailed(query_->findNearestPoly(&s.x, far, &f, &sref, spt)) || !sref) return r;
+        if (dtStatusFailed(query_->findNearestPoly(&s.x, far, &f, &sref, spt)) || !sref) {
+            r.fail_reason = "start position off mesh";
+            return r;
+        }
     }
 
     // Where the goal stands: the best polygon round it, by goal_score. Off the mesh (nothing in the near box), the
     // walk goes as near as it can.
     const float wide[3] = {32.0f, 64.0f, 32.0f};
+    const float very_wide[3] = {96.0f, 128.0f, 96.0f};
     std::vector<EndCandidate> ends = end_candidates(*query_, &e.x, ext, f);
     bool ends_wide = ends.empty();
     if (ends_wide) {
         ends = end_candidates(*query_, &e.x, wide, f);
-        if (ends.empty()) return r;
+        if (ends.empty()) {
+            ends = end_candidates(*query_, &e.x, very_wide, f);
+        }
+        if (ends.empty()) {
+            r.fail_reason = "goal position off mesh";
+            return r;
+        }
         r.partial = true;
     }
     EndCandidate end = ends.front();
@@ -830,7 +846,10 @@ PathResult NavMesh::find_path(const glm::vec3& from, const glm::vec3& to, const 
     std::vector<dtPolyRef> polys(kMaxPathPolys);
     int npolys = 0;
     dtStatus st = query_->findPath(sref, end.ref, spt, end.pt, &f, polys.data(), &npolys, kMaxPathPolys);
-    if (dtStatusFailed(st) || npolys == 0) return r;
+    if (dtStatusFailed(st) || npolys == 0) {
+        r.fail_reason = "Detour findPath failed";
+        return r;
+    }
     if (polys[static_cast<std::size_t>(npolys - 1)] != end.ref) {
         // The goal's floor is not joined to the start's. Detour's own fallback stops at the polygon nearest the goal
         // in a straight line, which in a building is often the floor right under (or over) it, where the walk would
@@ -857,8 +876,10 @@ PathResult NavMesh::find_path(const glm::vec3& from, const glm::vec3& to, const 
     std::vector<dtPolyRef> srefs(static_cast<std::size_t>(kMaxStraight));
     int nstraight = 0;
     if (dtStatusFailed(query_->findStraightPath(spt, stop, polys.data(), npolys, straight.data(), sflags.data(),
-                                                srefs.data(), &nstraight, kMaxStraight)))
+                                                srefs.data(), &nstraight, kMaxStraight))) {
+        r.fail_reason = "Detour findStraightPath failed";
         return r;
+    }
     r.points.reserve(static_cast<std::size_t>(nstraight) + 8);
     // Which points are bends on the ground, free to move off a wall: not the ends, not either end of a link (a drop,
     // a swim), not the points added for a swim.

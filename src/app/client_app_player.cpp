@@ -963,7 +963,7 @@ void ClientApp::update_player(float dt) {
                 mk.strafe_right = false;
                 water_escape_pitched_ = true;
                 if (back_elapsed >= 1.4 || (back_elapsed >= 0.5 && cleared >= 8.0f)) {
-                    if (water_escape_crouched_ && room_to_stand()) {
+                    if (water_escape_crouched_ && cleared >= 6.0f && room_to_stand()) {
                         if (conn_->player_status().stand_state == net::kStandCrouching) {
                             conn_->set_stand_state(net::kStandStanding, true);
                         }
@@ -980,8 +980,10 @@ void ClientApp::update_player(float dt) {
                 break;
             }
             case WaterEscapeState::SweepSide: {
-                // Stand up as soon as we clear the overhang ceiling.
-                if (water_escape_crouched_ && room_to_stand()) {
+                // Stand up only once we have actually moved clear of the overhang (>= 6u from stuck anchor).
+                if (water_escape_crouched_ &&
+                    glm::length(glm::vec2(feet_ - water_escape_anchor_)) >= 6.0f &&
+                    room_to_stand()) {
                     if (conn_->player_status().stand_state == net::kStandCrouching) {
                         conn_->set_stand_state(net::kStandStanding, true);
                     }
