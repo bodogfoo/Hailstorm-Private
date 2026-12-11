@@ -878,6 +878,38 @@ void ClientApp::tick_combat_controller() {
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
     tick_pocket_porter(now_ms);
     tick_shop_routine(now_ms);
+
+    // Absolute "To Me" movement override: drop everything else until within 12u of target_char.
+    if (!to_me_move_target_.empty()) {
+        if (now_ms >= to_me_move_until_ms_ || last_player_moved_) {
+            to_me_move_target_.clear();
+        } else {
+            const auto& world = conn_->world();
+            const game::Spawn* me = world.player();
+            std::uint32_t tsid = 0;
+            float tdist = 1e9f;
+            for (const auto& [sid, sp] : world.spawns) {
+                if (!sp.is_npc && !sp.is_corpse && iequals(sp.name, to_me_move_target_)) {
+                    tsid = sid;
+                    if (me) tdist = game::player_distance(&sp.position, &me->position, 1.0f);
+                    break;
+                }
+            }
+            if (tsid == 0 || tdist <= 12.0f) {
+                if (nav_ && nav_->has_goal()) nav_->stop("");
+                to_me_move_target_.clear();
+            } else {
+                if (conn_->sitting()) conn_->set_sitting(false);
+                if (conn_->auto_attack()) conn_->set_auto_attack(false);
+                if (nav_ && (!nav_->has_goal() || (now_ms - last_to_me_nav_ms_) >= 1500)) {
+                    last_to_me_nav_ms_ = now_ms;
+                    nav_->go_to_spawn(tsid, 8.0f);
+                }
+                return;
+            }
+        }
+    }
+
     const bool porting_active =
         (pocket_porter_.phase != PocketPorterState::Phase::Idle &&
          pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove) ||
@@ -1896,6 +1928,24 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
             return ack;
         }
 
+        // To Me is ABSOLUTE: drop combat, casting, looting, shopping, and auto-equip immediately!
+        shop_ = {};
+        if (conn_->merchant()) conn_->close_merchant();
+        if (conn_->loot_session()) conn_->end_loot();
+        if (auto_equip_.phase != AutoEquipState::Phase::Idle) {
+            if (conn_->inventory().cursor()) conn_->auto_inventory();
+            auto_equip_ = {};
+        }
+        epic_walking_corpse_id_ = 0;
+        pending_loot_retry_corpse_id_ = 0;
+        force_epic_corpse_check_until_ms_ = 0;
+        epic_locked_corpse_id_ = 0;
+        to_me_move_target_.clear();
+        if (conn_->auto_attack()) conn_->set_auto_attack(false);
+        if (conn_->sitting()) conn_->set_sitting(false);
+        conn_->stop_follow(false);
+        if (nav_) nav_->stop("");
+
         const std::string my_zone = lower_str(conn_->world().zone_short_name);
         if (!target_zone.empty() && my_zone != target_zone) {
             start_pocket_porter(target_zone, stop_at_entrance ? std::string{} : target_char, stop_at_entrance);
@@ -1907,15 +1957,13 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
 
         // Already in the same zone.
         if (stop_at_entrance) {
-            conn_->stop_follow(false);
-            if (nav_) nav_->stop("");
             conn_->show_chat(std::format("To Me: already in {} (stop at zone entrance enabled).", my_zone), 15);
             ack.ok = true;
             ack.message = "already in zone (stopped)";
             return ack;
         }
 
-        // Move to target_char in this zone.
+        // Move to target_char in this zone with absolute priority (blocks combat/loot until arrived).
         std::uint32_t target_sid = 0;
         for (const auto& [sid, sp] : conn_->world().spawns) {
             if (!sp.is_npc && !sp.is_corpse && iequals(sp.name, target_char)) {
@@ -1924,8 +1972,10 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
             }
         }
         if (target_sid != 0) {
-            epic_walking_corpse_id_ = 0;
-            if (conn_->sitting()) conn_->set_sitting(false);
+            const std::uint64_t now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+            to_me_move_target_ = target_char;
+            to_me_move_until_ms_ = now_ms + 30000;
+            last_to_me_nav_ms_ = now_ms;
             if (combat_engine_) {
                 combat_engine_->set_follow_target(target_char);
                 combat_engine_->set_movement_mode(combat::MovementMode::Follow);
@@ -1935,7 +1985,7 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                 conn_->set_target(target_sid);
                 conn_->send_command("/follow");
             }
-            conn_->show_chat(std::format("To Me: moving to {} in {}.", target_char, my_zone), 15);
+            conn_->show_chat(std::format("To Me: dropping everything and moving to {}!", target_char), 15);
             ack.ok = true;
             ack.message = std::format("TOME_MOVE: moving to {}", target_char);
             return ack;
@@ -3288,6 +3338,9 @@ void ClientApp::tick_pocket_porter(std::uint64_t now_ms) {
             }
         }
         if (target_sid != 0) {
+            to_me_move_target_ = pocket_porter_.post_zone_move_target;
+            to_me_move_until_ms_ = now_ms + 30000;
+            last_to_me_nav_ms_ = now_ms;
             if (combat_engine_) {
                 combat_engine_->set_follow_target(pocket_porter_.post_zone_move_target);
                 combat_engine_->set_movement_mode(combat::MovementMode::Follow);

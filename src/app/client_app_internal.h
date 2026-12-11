@@ -1355,6 +1355,9 @@ private:
         std::uint64_t started_ms = 0;
     };
     ShopRoutineState shop_{};
+    std::string to_me_move_target_;
+    std::uint64_t to_me_move_until_ms_ = 0;
+    std::uint64_t last_to_me_nav_ms_ = 0;
     void start_pocket_porter(std::string dest_zone, std::string move_target = {}, bool stop_at_entrance = false);
     void tick_pocket_porter(std::uint64_t now_ms);
     void start_shop_routine();
