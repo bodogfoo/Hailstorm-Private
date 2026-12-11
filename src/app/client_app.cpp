@@ -1332,6 +1332,7 @@ void ClientApp::apply_execution_state(ExecutionState target) {
     } else if (target == ExecutionState::ForegroundFull || target == ExecutionState::Transitioning) {
         if (execution_.is_foreground()) {
             window_.raise_and_focus();
+            if (ui_api_) ui_api_->show("CombatWnd", true);
             return;
         }
         execution_.request_foreground();
@@ -1339,6 +1340,7 @@ void ClientApp::apply_execution_state(ExecutionState target) {
         apply_scene_options();
         window_.set_visible(true);
         window_.raise_and_focus();
+        if (ui_api_) ui_api_->show("CombatWnd", true);
         if (audio_) audio_->set_settings(audio::load_audio_settings(config_));
         last_drawn_time_ = {};
         log::info("execution state -> TRANSITIONING -> FOREGROUND_FULL");

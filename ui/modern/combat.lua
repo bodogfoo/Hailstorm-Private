@@ -9,8 +9,8 @@ local C = T.color
 
 local WINDOW = "CombatWnd"
 local WINDOW_OPTS = {
-  size = function() return 860, 680 end,
-  resizable = { 640, 480 },
+  size = function() return 860, 560 end,
+  resizable = { 640, 440 },
 }
 
 local MOVEMENT_MODES = {
@@ -67,7 +67,9 @@ local lastOk = true
 local cmdScope = "all"
 local selectedProfile = "Main Tank"
 local scriptArgInput = "rgmercs"
-local selectedGroup = 0
+local selectedGroup = 1
+local groupInitialized = false
+local hideOfflinePeers = true
 
 local function colored(c, text)
   local col = c or C.text
@@ -459,50 +461,65 @@ local function drawClientsTab(s, h)
   end
 
   local peers = cst.peers or {}
-
-  -- Clickable Player/Client Switcher Tabs (never destroys or reconnects a client)
-  ui.Spacing()
-  colored(C.heading or C.accent, "Active Client Tabs")
-  ui.SameLine()
-  colored(C.muted, string.format("[%d connected]", #peers))
-  ui.SameLine()
-  colored(cst.busConnected and C.good or C.gold, cst.busConnected and " [Bus Connected]" or " [Local Only]")
-  ui.SameLine()
-  local ah, ahCh = ui.Checkbox("Auto-Headless Others##cmdAutoHeadless", cst.autoHeadlessOthers == true)
-  if ahCh then runCommander("set_auto_headless", "", ah and "1" or "0") end
-  if ui.IsItemHovered() then
-    ui.SetTooltip("When clicking a player tab, demote previously active client to Headless/Background without reconnecting")
+  local onlineCount = 0
+  for _, p in ipairs(peers) do
+    if p.online then onlineCount = onlineCount + 1 end
+    if not groupInitialized and p.isSelf then
+      local g = peerGroup(p)
+      selectedGroup = (g >= 1 and g <= 4) and g or 1
+      groupInitialized = true
+    end
+  end
+  if not groupInitialized then
+    selectedGroup = 1
+    groupInitialized = true
   end
 
-  -- "To Me" bar: pull a selected character (or all 24) to Main Assist via personal Pocket Porter
-  ui.Spacing()
+  -- Compact Header + Auto-Headless + Hide Offline
+  colored(C.heading or C.accent, "Clients")
+  ui.SameLine()
+  colored(C.muted, string.format("(%d online / %d total)", onlineCount, #peers))
+  ui.SameLine()
+  colored(cst.busConnected and C.good or C.gold, cst.busConnected and " [Bus]" or " [Local]")
+  ui.SameLine()
+  local ah, ahCh = ui.Checkbox("Auto-Headless##cmdAutoHeadless", cst.autoHeadlessOthers == true)
+  if ahCh then runCommander("set_auto_headless", "", ah and "1" or "0") end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Demote previously active client to Headless when switching tabs (no reconnect)")
+  end
+  ui.SameLine()
+  local ho, hoCh = ui.Checkbox("Online Only##cmdHideOffline", hideOfflinePeers)
+  if hoCh then hideOfflinePeers = ho end
+
+  -- Compact Command Row: To Me + Sell Gems & Shop + Gear Audit
   local sortedPeers = {}
   for _, p in ipairs(peers) do
-    sortedPeers[#sortedPeers + 1] = p
+    if (not hideOfflinePeers) or p.online then
+      sortedPeers[#sortedPeers + 1] = p
+    end
   end
   table.sort(sortedPeers, function(a, b)
     local na = string.lower((a.characterName and a.characterName ~= "") and a.characterName or (a.sessionId or ""))
     local nb = string.lower((b.characterName and b.characterName ~= "") and b.characterName or (b.sessionId or ""))
     return na < nb
   end)
-  local toMePreview = string.format("All Connected (%d)", #sortedPeers)
+  local toMePreview = string.format("All Online (%d)", #sortedPeers)
   if toMeTarget ~= "all" then
     local found = false
     for _, p in ipairs(sortedPeers) do
       if p.sessionId == toMeTarget then
         local nm = (p.characterName and p.characterName ~= "") and p.characterName or p.sessionId
         local cls = (p.classShort and p.classShort ~= "") and (" (" .. p.classShort .. ")") or ""
-        local zn = (p.zoneShort and p.zoneShort ~= "") and (" [" .. p.zoneShort .. "]") or ""
-        toMePreview = nm .. cls .. zn
+        toMePreview = nm .. cls
         found = true
         break
       end
     end
     if not found then toMeTarget = "all" end
   end
-  ui.SetNextItemWidth(220 * s)
+  ui.SetNextItemWidth(170 * s)
   if ui.BeginCombo("##toMeCharCombo", toMePreview) then
-    if ui.Selectable(string.format("All Connected (%d)##toMeAll", #sortedPeers), toMeTarget == "all") then
+    if ui.Selectable(string.format("All Online (%d)##toMeAll", #sortedPeers), toMeTarget == "all") then
       toMeTarget = "all"
     end
     for _, p in ipairs(sortedPeers) do
@@ -524,85 +541,88 @@ local function drawClientsTab(s, h)
   end
   ui.PopStyleColor(2)
   if ui.IsItemHovered() then
-    ui.SetTooltip("Bring selected character (or all connected) to Main Assist.\nIf in another zone, they summon their personal Pocket Porter and port over.")
+    ui.SetTooltip("Drop everything and bring selected character (or all) to Main Assist via Pocket Porter.")
   end
   ui.SameLine()
-  local stopVal, stopCh = ui.Checkbox("Stop at zone entrance##cbToMeStop", toMeStopAtEntrance)
+  local stopVal, stopCh = ui.Checkbox("Zone-in stop##cbToMeStop", toMeStopAtEntrance)
   if stopCh then toMeStopAtEntrance = stopVal end
   if ui.IsItemHovered() then
-    ui.SetTooltip("Checked: stop safely at zone entrance after porting (avoids trains).\nUnchecked: move straight to Main Assist after zoning (or immediately if in same zone).")
+    ui.SetTooltip("Checked: stop safely at zone entrance after porting.\nUnchecked: run straight to Main Assist.")
   end
   ui.SameLine()
-  colored(toMeStopAtEntrance and C.gold or C.good,
-    toMeStopAtEntrance and "(Safe: stops at entrance)" or "(Moves to character)")
-
-  ui.Spacing()
   ui.PushStyleColor(ui.Col.Button, C.gold[1], C.gold[2], C.gold[3], 0.35)
   ui.PushStyleColor(ui.Col.ButtonHovered, C.gold[1], C.gold[2], C.gold[3], 0.55)
-  if ui.Button("Sell Gems & Shop##btnSellGems") then
+  if ui.Button("Sell Gems##btnSellGems") then
     runCommander("sell_gems", toMeTarget, "")
   end
   ui.PopStyleColor(2)
   if ui.IsItemHovered() then
-    ui.SetTooltip("Selected character (or all connected) ports to Surefall Glade (qrg), sells all gems,\nbuys Noobie Item v2 (if >= 11k pp and missing) & equips it (keeping v1 in bag),\nbuys a Bridle for casters without one, then runs Gear Audit.")
+    ui.SetTooltip("Port to Surefall Glade (qrg), sell all gems, buy Noobie Item v2 / Bridle if needed, then run Gear Audit.")
   end
   ui.SameLine()
   if ui.Button("Gear Audit##btnGearAudit") then
     runCommander("gear_audit", toMeTarget, "")
   end
   if ui.IsItemHovered() then
-    ui.SetTooltip("Scan inventory now: equip better armor (destroys lesser armor),\nequip better weapons (keeps old weapons in bags), and equip Noobie Item v2.")
+    ui.SetTooltip("Equip better armor (destroy lesser), equip better weapons (keep old in bag), and equip Noobie Item v2.")
   end
 
-  ui.Spacing()
+  -- Group Filter Bar (Group 1..4 first, All last)
   ui.Text("Groups:")
   ui.SameLine()
-  local groupTabs = { { 0, "All" }, { 1, "Group 1" }, { 2, "Group 2" },
-    { 3, "Group 3" }, { 4, "Group 4" } }
+  local groupTabs = {
+    { 1, "Group 1" }, { 2, "Group 2" }, { 3, "Group 3" }, { 4, "Group 4" }, { 0, "All" },
+  }
   for i, g in ipairs(groupTabs) do
     if i > 1 then ui.SameLine() end
-    if ui.SmallButton(g[2] .. (selectedGroup == g[1] and " *" or "")) then
+    local active = (selectedGroup == g[1])
+    if active then
+      ui.PushStyleColor(ui.Col.Button, C.accent[1], C.accent[2], C.accent[3], 0.55)
+      ui.PushStyleColor(ui.Col.ButtonHovered, C.accent[1], C.accent[2], C.accent[3], 0.75)
+    end
+    if ui.SmallButton(g[2] .. "##grpTab_" .. tostring(g[1])) then
       selectedGroup = g[1]
     end
+    if active then ui.PopStyleColor(2) end
   end
 
-  for idx, p in ipairs(peers) do
+  -- Compact 3-per-row Clickable Character Pills for the Selected Group
+  local shownIdx = 0
+  for idx, p in ipairs(sortedPeers) do
     if selectedGroup == 0 or peerGroup(p) == selectedGroup then
-    -- Two switcher buttons per row keeps the control bar usable on narrow windows.
-    if idx > 1 and idx % 2 == 0 then ui.SameLine() end
-    ui.PushID("ptab_" .. tostring(idx))
-    local assistColor, assistText, assistTip = assistIndicator(p)
-    colored(assistColor, "●")
-    if ui.IsItemHovered() then ui.SetTooltip(assistTip) end
-    ui.SameLine()
-    local label = (p.characterName ~= "" and p.characterName or p.sessionId)
-      .. (p.classShort ~= "" and (" (" .. p.classShort .. ")") or "")
-      .. (p.isLive and " [LIVE]" or " [BG]")
-    if p.isLive then
-      ui.PushStyleColor(ui.Col.Button, C.good[1], C.good[2], C.good[3], 0.35)
-      ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1], C.good[2], C.good[3], 0.55)
-    end
-    if ui.SmallButton(label) then
-      runCommander("switch_tab", p.sessionId, "")
-    end
-    if p.isLive then ui.PopStyleColor(2) end
-    if ui.IsItemHovered() then
-      ui.SetTooltip(string.format("Click to make %s the live visible client (no reconnect)\nAssist: %s (%s)  |  Zone: %s  |  Combat: %s  |  Engine: %s  |  Script: %s",
-        p.characterName ~= "" and p.characterName or p.sessionId,
-        assistText, assistTip,
-        p.zoneShort ~= "" and p.zoneShort or "offline",
-        p.combatState or "Idle",
-        engineLabel(p) ~= "" and engineLabel(p) or "unresolved",
-        p.scriptState or "stopped"))
-    end
-    ui.PopID()
+      shownIdx = shownIdx + 1
+      if shownIdx > 1 and ((shownIdx - 1) % 3 ~= 0) then ui.SameLine() end
+      ui.PushID("ptab_" .. tostring(idx))
+      local assistColor, assistText, assistTip = assistIndicator(p)
+      colored(assistColor, "●")
+      if ui.IsItemHovered() then ui.SetTooltip(assistTip) end
+      ui.SameLine(0, 3 * s)
+      local nm = (p.characterName ~= "" and p.characterName or p.sessionId)
+      local cls = (p.classShort ~= "" and (" (" .. p.classShort .. ")") or "")
+      local label = nm .. cls .. (p.isLive and " *" or "")
+      if p.isLive then
+        ui.PushStyleColor(ui.Col.Button, C.good[1], C.good[2], C.good[3], 0.45)
+        ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1], C.good[2], C.good[3], 0.65)
+      end
+      if ui.SmallButton(label) then
+        runCommander("switch_tab", p.sessionId, "")
+      end
+      if p.isLive then ui.PopStyleColor(2) end
+      if ui.IsItemHovered() then
+        ui.SetTooltip(string.format("Click to switch live view to %s (opens Combat GUI)\nAssist: %s  |  Zone: %s  |  Combat: %s  |  Engine: %s",
+          nm, assistText,
+          p.zoneShort ~= "" and p.zoneShort or "offline",
+          p.combatState or "Idle",
+          engineLabel(p) ~= "" and engineLabel(p) or "unresolved"))
+      end
+      ui.PopID()
     end
   end
 
-  -- Connected Clients Roster Table
+  -- Compact Connected Clients Roster Table
   ui.Spacing()
   local tflags = ui.TableFlags.RowBg | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp | ui.TableFlags.BordersInnerV
-  local rosterH = math.max(110, math.min(250, (h or 680) * 0.28))
+  local rosterH = math.max(120, math.min(200, (h or 560) * 0.34))
   if ui.BeginTable("##commanderPeers", 9, tflags, 0, rosterH) then
     ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthStretch, 1.0)
     ui.TableSetupColumn("Class", ui.TableColumnFlags.WidthFixed, 44 * s)
@@ -615,7 +635,7 @@ local function drawClientsTab(s, h)
     ui.TableSetupColumn("Actions", ui.TableColumnFlags.WidthFixed, 236 * s)
     ui.TableHeadersRow()
 
-    for idx, p in ipairs(peers) do
+    for idx, p in ipairs(sortedPeers) do
       if selectedGroup == 0 or peerGroup(p) == selectedGroup then
       ui.PushID("peer_" .. tostring(idx))
       ui.TableNextRow()
