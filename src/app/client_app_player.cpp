@@ -878,6 +878,12 @@ void ClientApp::update_player(float dt) {
                 log::info("water-escape: {} at ({:.1f}, {:.1f}, {:.1f})",
                           !in_water ? "escaped water" : "cancelled", feet_.x, feet_.y, feet_.z);
             }
+            if (water_escape_crouched_) {
+                if (conn_->player_status().stand_state == net::kStandCrouching) {
+                    conn_->set_stand_state(net::kStandStanding, room_to_stand());
+                }
+                water_escape_crouched_ = false;
+            }
             water_escape_state_ = WaterEscapeState::Idle;
             water_escape_since_ = -1.0;
             water_escape_phase_at_ = -1.0;
@@ -889,6 +895,12 @@ void ClientApp::update_player(float dt) {
         } else {
             switch (water_escape_state_) {
             case WaterEscapeState::Idle: {
+                if (water_escape_crouched_ && room_to_stand()) {
+                    if (conn_->player_status().stand_state == net::kStandCrouching) {
+                        conn_->set_stand_state(net::kStandStanding, true);
+                    }
+                    water_escape_crouched_ = false;
+                }
                 const float moved = glm::length(glm::vec2(feet_ - water_escape_anchor_));
                 if (water_escape_since_ < 0.0 || moved >= 2.5f) {
                     if (moved >= 12.0f) water_escape_attempt_ = 0;
@@ -919,14 +931,30 @@ void ClientApp::update_player(float dt) {
                     ++water_escape_attempt_;
                     water_escape_state_ = WaterEscapeState::BackOut;
                     water_escape_phase_at_ = nav_now;
-                    log::info("water-escape: back-out (turn 180) at ({:.1f}, {:.1f}, {:.1f}) blocked_yaw={:.2f} attempt={}",
+                    // Crouch immediately when wedged under a low overhang (e.g. shallow water under a dock):
+                    // standing raises collision_height_offset by +1.9 into the dock deck, blocking all motion;
+                    // crouching drops collision_height_offset to 0.0 so CanIFitHere succeeds and we walk right out.
+                    if (conn_->player_status().stand_state == net::kStandStanding) {
+                        conn_->set_stand_state(net::kStandCrouching);
+                        water_escape_crouched_ = true;
+                    }
+                    log::info("water-escape: back-out (crouch+turn) at ({:.1f}, {:.1f}, {:.1f}) blocked_yaw={:.2f} attempt={}",
                               feet_.x, feet_.y, feet_.z, water_escape_blocked_yaw_, water_escape_attempt_);
                 }
                 break;
             }
             case WaterEscapeState::BackOut: {
-                // Committed 180-deg turn + forward swim/run out from under dock overhang.
-                yaw_ = water_escape_blocked_yaw_ + glm::pi<float>();
+                // Committed crouch + turn away from dock overhang. If 180 deg is blocked after 0.45s,
+                // probe +90 deg and -90 deg so even a piling/wall corner is escaped.
+                const double back_elapsed = nav_now - water_escape_phase_at_;
+                const float cleared = glm::length(glm::vec2(feet_ - water_escape_anchor_));
+                float yaw_offset = glm::pi<float>();
+                if (cleared < 1.0f && back_elapsed >= 0.45 && back_elapsed < 0.9) {
+                    yaw_offset = (water_escape_attempt_ % 2 == 1) ? glm::half_pi<float>() : -glm::half_pi<float>();
+                } else if (cleared < 1.0f && back_elapsed >= 0.9) {
+                    yaw_offset = (water_escape_attempt_ % 2 == 1) ? -glm::half_pi<float>() : glm::half_pi<float>();
+                }
+                yaw_ = water_escape_blocked_yaw_ + yaw_offset;
                 pitch_ = 0.0f;
                 mk.forward = true;
                 mk.back = false;
@@ -934,20 +962,31 @@ void ClientApp::update_player(float dt) {
                 mk.strafe_left = false;
                 mk.strafe_right = false;
                 water_escape_pitched_ = true;
-                const double back_elapsed = nav_now - water_escape_phase_at_;
-                const float cleared = glm::length(glm::vec2(feet_ - water_escape_anchor_));
-                if (back_elapsed >= 1.0 || (back_elapsed >= 0.5 && cleared >= 8.0f)) {
+                if (back_elapsed >= 1.4 || (back_elapsed >= 0.5 && cleared >= 8.0f)) {
+                    if (water_escape_crouched_ && room_to_stand()) {
+                        if (conn_->player_status().stand_state == net::kStandCrouching) {
+                            conn_->set_stand_state(net::kStandStanding, true);
+                        }
+                        water_escape_crouched_ = false;
+                    }
                     water_escape_state_ = WaterEscapeState::SweepSide;
                     water_escape_phase_at_ = nav_now;
                     water_escape_sweep_anchor_ = feet_;
                     water_escape_sweep_moved_at_ = nav_now;
-                    log::info("water-escape: sweep-{} at ({:.1f}, {:.1f}, {:.1f}) cleared={:.1f} attempt={}",
+                    log::info("water-escape: sweep-{} at ({:.1f}, {:.1f}, {:.1f}) cleared={:.1f} crouched={} attempt={}",
                               (water_escape_attempt_ % 2 == 1) ? "left" : "right",
-                              feet_.x, feet_.y, feet_.z, cleared, water_escape_attempt_);
+                              feet_.x, feet_.y, feet_.z, cleared, water_escape_crouched_ ? 1 : 0, water_escape_attempt_);
                 }
                 break;
             }
             case WaterEscapeState::SweepSide: {
+                // Stand up as soon as we clear the overhang ceiling.
+                if (water_escape_crouched_ && room_to_stand()) {
+                    if (conn_->player_status().stand_state == net::kStandCrouching) {
+                        conn_->set_stand_state(net::kStandStanding, true);
+                    }
+                    water_escape_crouched_ = false;
+                }
                 // Committed lateral sweep along the dock/shore to get past overhangs and climb out.
                 const float side_sign = (water_escape_attempt_ % 2 == 1) ? 1.0f : -1.0f;
                 yaw_ = water_escape_blocked_yaw_ + side_sign * (glm::half_pi<float>() * 0.92f);
@@ -957,9 +996,9 @@ void ClientApp::update_player(float dt) {
                 mk.strafe_right = false;
                 const double sweep_elapsed = nav_now - water_escape_phase_at_;
                 const double sweep_dur = std::min(2.4 + 1.2 * static_cast<double>(water_escape_attempt_ - 1), 6.0);
-                // Pulse look-up + jump during sweep so we climb out as soon as we reach a bank/edge.
-                const bool climb_pulse = std::fmod(sweep_elapsed, 0.6) < 0.35;
-                pitch_ = climb_pulse ? 1.15f : 0.15f;
+                // Pulse look-up + jump once standing clear of the overhang so we climb out onto the bank.
+                const bool climb_pulse = !water_escape_crouched_ && (std::fmod(sweep_elapsed, 0.6) < 0.35);
+                pitch_ = climb_pulse ? 1.15f : 0.0f;
                 mk.jump = climb_pulse;
                 water_escape_pitched_ = true;
                 if (glm::length(glm::vec2(feet_ - water_escape_sweep_anchor_)) >= 2.0f) {

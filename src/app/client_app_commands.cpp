@@ -3363,18 +3363,31 @@ void ClientApp::tick_pocket_porter(std::uint64_t now_ms) {
 
     if (pocket_porter_.phase == PocketPorterState::Phase::StopSettle) {
         if ((now_ms - pocket_porter_.phase_ms) < 350) return;
-        // Find personal "Summon Teleporter" (item ID 119999) or any "pocket porter" / "summon teleporter" clicky.
+        // Find personal "Summon Teleporter" (item ID 119999) or any "pocket porter" / "summon teleporter" clicky
+        // across both top-level possessions slots AND inside bags (item.contents).
+        auto is_summon_porter_item = [&](const net::Item& it) -> bool {
+            const std::string low = lower_s(it.name);
+            return it.id == 119999 ||
+                   low.find("summon teleporter") != std::string::npos ||
+                   low.find("pocket porter") != std::string::npos;
+        };
         std::optional<net::ItemSlot> summon_slot;
         std::string summon_name;
         for (const auto& [key, item] : conn_->inventory().items()) {
-            const std::string low = lower_s(item.name);
-            if (item.id == 119999 ||
-                low.find("summon teleporter") != std::string::npos ||
-                low.find("pocket porter") != std::string::npos) {
-                summon_slot = net::ItemSlot::possessions(key.first, key.second);
+            if (key.first != net::kInvPossessions) continue;
+            if (is_summon_porter_item(item)) {
+                summon_slot = net::ItemSlot::possessions(key.second);
                 summon_name = item.name;
                 break;
             }
+            for (const auto& b : item.contents) {
+                if (is_summon_porter_item(b.item)) {
+                    summon_slot = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
+                    summon_name = b.item.name;
+                    break;
+                }
+            }
+            if (summon_slot) break;
         }
         pocket_porter_.had_summon_item = summon_slot.has_value();
         if (summon_slot) {
@@ -3522,15 +3535,26 @@ void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
     }
 
     auto has_item_named_ci = [&](std::string_view exact_name) -> bool {
-        for (const auto& [_, it] : conn_->inventory().items()) {
+        for (const auto& [key, it] : conn_->inventory().items()) {
+            if (key.first != net::kInvPossessions) continue;
             if (iequals(it.name, exact_name)) return true;
+            for (const auto& b : it.contents) {
+                if (iequals(b.item.name, exact_name)) return true;
+            }
         }
         return false;
     };
     auto has_bridle = [&]() -> bool {
-        for (const auto& [_, it] : conn_->inventory().items()) {
+        auto match = [&](const net::Item& it) {
             const std::string low = lower_s(it.name);
-            if (low.find("bridle") != std::string::npos || low.find("saddle") != std::string::npos) return true;
+            return low.find("bridle") != std::string::npos || low.find("saddle") != std::string::npos;
+        };
+        for (const auto& [key, it] : conn_->inventory().items()) {
+            if (key.first != net::kInvPossessions) continue;
+            if (match(it)) return true;
+            for (const auto& b : it.contents) {
+                if (match(b.item)) return true;
+            }
         }
         return false;
     };
@@ -3621,14 +3645,23 @@ void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
         if (m->pending != 0 || (now_ms - shop_.step_ms) < 250) return;
 
         for (const auto& [key, item] : conn_->inventory().items()) {
-            if (key.first < net::kSlotGeneral1 || key.first > net::kSlotGeneral10) continue;
-            if (!epic::is_gem_or_diamond(item)) continue;
-            if (item.no_trade()) continue;
-            const std::uint32_t qty = item.stackable() ? item.stack_count : 1;
-            conn_->merchant_sell(net::ItemSlot::possessions(key.first, key.second), qty);
-            ++shop_.gems_sold;
-            shop_.step_ms = now_ms;
-            return;
+            if (key.first != net::kInvPossessions) continue;
+            if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
+            if (epic::is_gem_or_diamond(item) && !item.no_trade()) {
+                const std::uint32_t qty = item.stackable() ? item.stack_count : 1;
+                conn_->merchant_sell(net::ItemSlot::possessions(key.second), qty);
+                ++shop_.gems_sold;
+                shop_.step_ms = now_ms;
+                return;
+            }
+            for (const auto& b : item.contents) {
+                if (!epic::is_gem_or_diamond(b.item) || b.item.no_trade()) continue;
+                const std::uint32_t qty = b.item.stackable() ? b.item.stack_count : 1;
+                conn_->merchant_sell(net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index)), qty);
+                ++shop_.gems_sold;
+                shop_.step_ms = now_ms;
+                return;
+            }
         }
         // All gems sold -> check Noobie Item v2!
         shop_.phase = ShopRoutineState::Phase::BuyNoobieV2;
