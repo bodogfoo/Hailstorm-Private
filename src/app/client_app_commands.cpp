@@ -878,6 +878,7 @@ void ClientApp::tick_combat_controller() {
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
     tick_pocket_porter(now_ms);
     tick_shop_routine(now_ms);
+    tick_auto_group_reform(now_ms);
 
     // Absolute "To Me" movement override: drop everything else until within 12u of target_char.
     if (!to_me_move_target_.empty()) {
@@ -3484,6 +3485,157 @@ void ClientApp::tick_pocket_porter(std::uint64_t now_ms) {
                                              pocket_porter_.dest_zone), 0xd);
                 pocket_porter_ = {};
             }
+        }
+    }
+}
+
+void ClientApp::tick_auto_group_reform(std::uint64_t now_ms) {
+    if (!conn_ || conn_->state() != net::ConnectionState::InZone) return;
+    const std::string my_name = conn_->character_name();
+    if (my_name.empty()) return;
+
+    auto lower_str = [](std::string_view sv) {
+        std::string out(sv);
+        for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+
+    // Build set of online box peers from the session bus.
+    std::unordered_set<std::string> online_peers;
+    std::unordered_set<std::string> all_peers;
+    if (bus_.connected()) {
+        for (const auto& p : bus_.cached_roster()) {
+            if (p.character_name.empty()) continue;
+            const std::string low = lower_str(p.character_name);
+            all_peers.insert(low);
+            if (p.online && p.connection_state == "in_game") {
+                online_peers.insert(low);
+            }
+        }
+    }
+
+    // Resolve this character's configured GroupProfile (preferring active_group_profile_, else loaded_group_profiles_).
+    const core::GroupProfile* my_profile = nullptr;
+    auto profile_has_me = [&](const core::GroupProfile& gp) -> bool {
+        for (const auto& s : gp.slots) {
+            if (s.enabled && !s.character.empty() && iequals(s.character, my_name)) return true;
+        }
+        return false;
+    };
+    if (active_group_profile_ && profile_has_me(*active_group_profile_)) {
+        my_profile = &*active_group_profile_;
+    } else {
+        for (const auto& gp : loaded_group_profiles_) {
+            if (!profile_has_me(gp)) continue;
+            if (!my_profile || lower_str(gp.id).starts_with("mq_group")) {
+                my_profile = &gp;
+            }
+        }
+    }
+
+    std::string designated_leader;
+    std::vector<std::string> expected_members;
+    if (my_profile) {
+        for (const auto& s : my_profile->slots) {
+            if (!s.enabled || s.character.empty()) continue;
+            expected_members.push_back(s.character);
+            if (iequals(s.character, my_name) && !s.group_leader.empty()) {
+                designated_leader = s.group_leader;
+            }
+        }
+        if (designated_leader.empty() && !expected_members.empty()) {
+            designated_leader = expected_members.front();
+        }
+    }
+
+    auto is_trusted_box_peer = [&](const std::string& who) -> bool {
+        if (who.empty()) return false;
+        if (!designated_leader.empty() && iequals(who, designated_leader)) return true;
+        const std::string low = lower_str(who);
+        if (all_peers.contains(low)) return true;
+        for (const auto& m : expected_members) {
+            if (iequals(m, who)) return true;
+        }
+        return false;
+    };
+
+    // 1. Auto-accept pending group invite from our box team / group leader (500ms settle).
+    if (!conn_->group().inviter.empty()) {
+        if (is_trusted_box_peer(conn_->group().inviter)) {
+            if (group_invite_seen_ms_ == 0) {
+                group_invite_seen_ms_ = now_ms;
+            } else if ((now_ms - group_invite_seen_ms_) >= 500) {
+                log::info("[autogroup] char={} auto-accepting group invite from {}", my_name, conn_->group().inviter);
+                conn_->accept_group_invite();
+                group_invite_seen_ms_ = 0;
+            }
+        }
+    } else {
+        group_invite_seen_ms_ = 0;
+    }
+
+    // 2. Auto-accept pending raid invite from our box team (500ms settle).
+    if (!conn_->raid().inviter.empty()) {
+        if (is_trusted_box_peer(conn_->raid().inviter)) {
+            if (raid_invite_seen_ms_ == 0) {
+                raid_invite_seen_ms_ = now_ms;
+            } else if ((now_ms - raid_invite_seen_ms_) >= 500) {
+                log::info("[autogroup] char={} auto-accepting raid invite from {}", my_name, conn_->raid().inviter);
+                conn_->answer_raid_invite(true);
+                raid_invite_seen_ms_ = 0;
+            }
+        }
+    } else {
+        raid_invite_seen_ms_ = 0;
+    }
+
+    // 3. Periodic check (every 3s) to invite missing online group members (and missing raid members if Raid Leader).
+    if ((now_ms - last_group_reform_ms_) < 3000) return;
+    last_group_reform_ms_ = now_ms;
+    if ((now_ms - last_group_invite_sent_ms_) < 1500) return;
+
+    // 3a. Group reform: if ungrouped, only the designated leader invites; if grouped, the current group leader invites.
+    if (my_profile && expected_members.size() > 1) {
+        const auto& grp = conn_->group();
+        const bool can_invite_group = grp.active
+            ? iequals(grp.leader, my_name)
+            : (!designated_leader.empty() && iequals(designated_leader, my_name));
+        if (can_invite_group && grp.count() < game::kGroupSlots) {
+            for (const auto& member : expected_members) {
+                if (iequals(member, my_name)) continue;
+                const std::string mlow = lower_str(member);
+                if (!online_peers.contains(mlow)) continue;
+                if (grp.has_member(member)) continue;
+                const auto it = group_invite_cooldowns_.find(mlow);
+                if (it != group_invite_cooldowns_.end() && (now_ms - it->second) < 12000) continue;
+                group_invite_cooldowns_[mlow] = now_ms;
+                last_group_invite_sent_ms_ = now_ms;
+                log::info("[autogroup] char={} inviting missing member {} (profile={})",
+                          my_name, member, my_profile->id);
+                conn_->group_invite(member);
+                return;
+            }
+        }
+    }
+
+    // 3b. Raid reform: if we are the active Raid Leader, invite any online box peer not currently in the raid.
+    const auto& raid = conn_->raid();
+    if (raid.active && iequals(raid.leader, my_name) && bus_.connected()) {
+        for (const auto& p : bus_.cached_roster()) {
+            if (!p.online || p.connection_state != "in_game" || p.character_name.empty()) continue;
+            if (iequals(p.character_name, my_name)) continue;
+            const bool in_raid = std::any_of(raid.members.begin(), raid.members.end(),
+                                             [&](const auto& m) { return iequals(m.name, p.character_name); });
+            if (in_raid) continue;
+            const std::string plow = lower_str(p.character_name);
+            const auto it = raid_invite_cooldowns_.find(plow);
+            if (it != raid_invite_cooldowns_.end() && (now_ms - it->second) < 15000) continue;
+            raid_invite_cooldowns_[plow] = now_ms;
+            last_group_invite_sent_ms_ = now_ms;
+            log::info("[autogroup] char={} (Raid Leader) inviting missing raid member {}",
+                      my_name, p.character_name);
+            conn_->raid_invite(p.character_name);
+            return;
         }
     }
 }

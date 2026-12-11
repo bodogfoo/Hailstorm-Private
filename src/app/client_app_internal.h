@@ -1355,6 +1355,14 @@ private:
         std::uint64_t started_ms = 0;
     };
     ShopRoutineState shop_{};
+    // Automatic group/raid reform: keeps all configured groups (Group 1..4) intact by auto-inviting
+    // missing online members from the character's GroupProfile and auto-accepting box-team invites.
+    std::uint64_t last_group_reform_ms_ = 0;
+    std::uint64_t last_group_invite_sent_ms_ = 0;
+    std::uint64_t group_invite_seen_ms_ = 0;
+    std::uint64_t raid_invite_seen_ms_ = 0;
+    std::unordered_map<std::string, std::uint64_t> group_invite_cooldowns_;
+    std::unordered_map<std::string, std::uint64_t> raid_invite_cooldowns_;
     std::string to_me_move_target_;
     std::uint64_t to_me_move_until_ms_ = 0;
     std::uint64_t last_to_me_nav_ms_ = 0;
@@ -1362,6 +1370,7 @@ private:
     void tick_pocket_porter(std::uint64_t now_ms);
     void start_shop_routine();
     void tick_shop_routine(std::uint64_t now_ms);
+    void tick_auto_group_reform(std::uint64_t now_ms);
     void scan_epic_self();
     void on_too_far_to_loot();
     void on_corpse_busy();
