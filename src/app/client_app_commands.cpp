@@ -2935,15 +2935,16 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         release_corpse_lock();
     }
 
-    const bool combat_or_assist_active =
-        conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
-        !last_combat_snapshot_.xtarget_haters.empty();
+    const bool forced = (now_ms < force_epic_corpse_check_until_ms_);
+    const bool combat_or_assist_active = forced
+        ? conn_->in_combat()
+        : (conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
+           !last_combat_snapshot_.xtarget_haters.empty());
     if (last_player_moved_ || combat_or_assist_active) {
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
         return;
     }
-    const bool forced = (now_ms < force_epic_corpse_check_until_ms_);
     if (!forced && !epic_manager_->is_character_loot_enabled(conn_->character_name())) {
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();
@@ -3060,11 +3061,29 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     const std::uint64_t stagger_ms =
         forced ? 0ULL : (static_cast<std::uint64_t>(std::hash<std::string>{}(conn_->character_name()) % 24) * 350ULL);
 
+    // Exclude player corpses (e.g. "Yavaha's_corpse") while allowing ALL NPC corpses — including
+    // NPC corpses already on the ground at zone-in/reconnect (where s.npc==2 sets is_corpse=true, is_npc=false).
+    auto is_player_corpse_name = [&](const std::string& raw_name) -> bool {
+        const auto apos = raw_name.find('\'');
+        if (apos == std::string::npos) return false;
+        const std::string owner = raw_name.substr(0, apos);
+        if (iequals(owner, conn_->character_name())) return true;
+        if (conn_->group().has_member(owner)) return true;
+        if (conn_->raid().is_member(owner)) return true;
+        if (bus_.connected()) {
+            for (const auto& p : bus_.cached_roster()) {
+                if (!p.character_name.empty() && iequals(owner, p.character_name)) return true;
+            }
+        }
+        return false;
+    };
+
     std::uint32_t best_id = 0;
     float best_dist = kMaxCorpseRadius;
     float best_max_reach = 14.0f;
     for (const auto& [sid, sp] : world.spawns) {
-        if (!sp.is_corpse || !sp.is_npc) continue;
+        if (!sp.is_corpse) continue;
+        if (!sp.is_npc && is_player_corpse_name(sp.name)) continue;
         const bool is_handoff = (epic_handoff_corpse_id_ != 0 && sid == epic_handoff_corpse_id_);
         if (!is_handoff && recently_looted_corpses_.contains(sid)) continue;
         if (corpse_busy_until_ms_.contains(sid)) continue;
