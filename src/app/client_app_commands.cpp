@@ -3594,9 +3594,29 @@ void ClientApp::tick_auto_group_reform(std::uint64_t now_ms) {
     last_group_reform_ms_ = now_ms;
     if ((now_ms - last_group_invite_sent_ms_) < 1500) return;
 
-    // 3a. Group reform: if ungrouped, only the designated leader invites; if grouped, the current group leader invites.
+    // 3a. Group reform:
+    // - If we are in a WRONG/stale group (our current group leader is NOT in our configured profile
+    //   and our real designated leader is online), disband so our real group leader can invite us back.
+    // - If ungrouped, only the designated leader invites; if grouped, the current group leader invites.
     if (my_profile && expected_members.size() > 1) {
         const auto& grp = conn_->group();
+        if (grp.active && !designated_leader.empty() && !iequals(designated_leader, my_name) &&
+            online_peers.contains(lower_str(designated_leader))) {
+            const bool leader_in_my_profile = std::any_of(
+                expected_members.begin(), expected_members.end(),
+                [&](const std::string& m) { return iequals(m, grp.leader); });
+            if (!leader_in_my_profile) {
+                const auto it = group_invite_cooldowns_.find("__self_disband__");
+                if (it == group_invite_cooldowns_.end() || (now_ms - it->second) >= 30000) {
+                    group_invite_cooldowns_["__self_disband__"] = now_ms;
+                    last_group_invite_sent_ms_ = now_ms;
+                    log::info("[autogroup] char={} in wrong group (leader={}) — disbanding to rejoin {} ({})",
+                              my_name, grp.leader, designated_leader, my_profile->id);
+                    conn_->send_command("/disband");
+                    return;
+                }
+            }
+        }
         const bool can_invite_group = grp.active
             ? iequals(grp.leader, my_name)
             : (!designated_leader.empty() && iequals(designated_leader, my_name));

@@ -1666,6 +1666,7 @@ private:
     glm::vec3 stuck_anchor_{0.0f};
     glm::vec3 stuck_gate_from_{0.0f};
     double stuck_since_ = -1.0;
+    double qrg_in_water_since_ = -1.0;
     double stuck_gate_hold_until_ = -1.0;
     double stuck_gate_cooldown_until_ = -1.0;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
