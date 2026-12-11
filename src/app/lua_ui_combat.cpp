@@ -127,6 +127,20 @@ int CombatStatus(lua_State* L) {
     set_str(L, "lastCast", st.last_cast);
     set_str(L, "lastMovementDecision", st.last_movement_decision);
 
+    set_str(L, "pullMode", combat::pull_mode_name(st.pull_mode));
+    set_str(L, "pullPhase", combat::pull_phase_name(st.pull_phase));
+    set_bool(L, "pullActive", st.pull_active);
+    set_int(L, "fightToTargetId", static_cast<lua_Integer>(st.fight_to_target_id));
+    set_str(L, "fightToTargetName", st.fight_to_target_name);
+    set_bool(L, "hasCamp", st.has_camp);
+    set_num(L, "campX", st.camp_pos.x);
+    set_num(L, "campY", st.camp_pos.y);
+    set_num(L, "campZ", st.camp_pos.z);
+    set_int(L, "pullTargetId", static_cast<lua_Integer>(st.pull_target_id));
+    set_str(L, "pullTargetName", st.pull_target_name);
+    set_num(L, "pullRadius", st.pull_radius);
+    set_str(L, "pullStatus", st.pull_status);
+
     // Loadout audit slots
     lua_createtable(L, static_cast<int>(st.loadout_audit.slots.size()), 0);
     for (std::size_t i = 0; i < st.loadout_audit.slots.size(); ++i) {
@@ -277,6 +291,9 @@ int CommanderStatus(lua_State* L) {
         set_str(L, "scriptState", p.script_state);
         set_str(L, "activeProfile", p.active_profile);
         set_str(L, "followTarget", p.follow_target);
+        const bool is_stuck = p.script_health.starts_with("STUCK:");
+        set_bool(L, "isStuck", is_stuck);
+        set_str(L, "stuckReason", is_stuck ? p.script_health.substr(6) : std::string());
         lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
     }
     lua_setfield(L, -2, "peers");

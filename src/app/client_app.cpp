@@ -1447,6 +1447,9 @@ void ClientApp::publish_bus_telemetry() {
     } else {
         snap.script_state = "stopped";
     }
+    if (!nav_stuck_reason_.empty()) {
+        snap.script_health = "STUCK:" + nav_stuck_reason_;
+    }
     bus_.publish_telemetry(snap);
 }
 

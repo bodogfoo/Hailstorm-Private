@@ -1669,6 +1669,7 @@ private:
     double qrg_in_water_since_ = -1.0;
     double stuck_gate_hold_until_ = -1.0;
     double stuck_gate_cooldown_until_ = -1.0;
+    std::string nav_stuck_reason_;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
     bool enhanced_follow_motion_ = false; // only this controller owns the generated autorun bit

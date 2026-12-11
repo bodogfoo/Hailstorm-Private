@@ -1106,3 +1106,46 @@ ui.window("Combat Controller", function()
   if not API.session.InGame() then return end
   hud.Dialog(WINDOW, "Hailstone Combat", WINDOW_OPTS, drawWindow)
 end)
+
+-- Floating Stuck-Toon Alert Popup: appears on ALL clients whenever 1+ box peers are stuck.
+-- Clicking any button immediately switches live view straight to that stuck toon (and opens Combat GUI).
+ui.window("Stuck Toons Alert", function()
+  if not API.session.InGame() then return end
+  if not (API.commander and API.commander.Status and API.commander.Do) then return end
+  local cst = API.commander.Status()
+  if not cst or not cst.available then return end
+  local stuck = {}
+  for _, p in ipairs(cst.peers or {}) do
+    if p.online and p.isStuck then
+      stuck[#stuck + 1] = p
+    end
+  end
+  if #stuck == 0 then return end
+  table.sort(stuck, function(a, b)
+    return string.lower(a.characterName or a.sessionId or "") < string.lower(b.characterName or b.sessionId or "")
+  end)
+  local s = hud.Scale()
+  local vw = ui.GetViewportWidth and ui.GetViewportWidth() or 1280
+  ui.SetNextWindowPos(math.max(12 * s, vw - 260 * s), 230 * s, ui.Cond.FirstUseEver)
+  local flags = ui.WindowFlags.AlwaysAutoResize | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoNav
+  ui.PushStyleColor(ui.Col.WindowBg, 0.14, 0.05, 0.05, 0.92)
+  ui.PushStyleColor(ui.Col.Border, C.danger[1], C.danger[2], C.danger[3], 0.95)
+  if ui.Begin(string.format("Stuck Toons (%d)###StuckToonsAlert", #stuck), flags) then
+    for i, p in ipairs(stuck) do
+      local nm = (p.characterName and p.characterName ~= "") and p.characterName or p.sessionId
+      local cls = (p.classShort and p.classShort ~= "") and (" (" .. p.classShort .. ")") or ""
+      local why = (p.stuckReason and p.stuckReason ~= "") and (" [" .. p.stuckReason .. "]") or ""
+      ui.PushStyleColor(ui.Col.Button, C.danger[1] * 0.75, C.danger[2] * 0.35, C.danger[3] * 0.25, 0.92)
+      ui.PushStyleColor(ui.Col.ButtonHovered, C.danger[1], C.danger[2] * 0.55, C.danger[3] * 0.35, 1.0)
+      if ui.Button(string.format("! %s%s%s##stuckBtn_%d", nm, cls, why, i), 220 * s, 26 * s) then
+        API.commander.Do("switch_tab", p.sessionId, "")
+      end
+      ui.PopStyleColor(2)
+      if ui.IsItemHovered() then
+        ui.SetTooltip(string.format("Click to jump straight to %s (zone: %s)", nm, p.zoneShort or "?"))
+      end
+    end
+  end
+  ui.End()
+  ui.PopStyleColor(2)
+end)

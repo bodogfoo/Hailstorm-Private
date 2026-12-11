@@ -1034,6 +1034,7 @@ void ClientApp::update_player(float dt) {
             qrg_in_water_since_ = -1.0;
         }
         if (stuck_gate_hold_until_ > 0.0) {
+            nav_stuck_reason_.clear();
             const bool teleported = glm::length(glm::vec2(feet_ - stuck_gate_from_)) >= 20.0f;
             if (player_moved || teleported || nav_now >= stuck_gate_hold_until_) {
                 if (teleported) {
@@ -1071,6 +1072,14 @@ void ClientApp::update_player(float dt) {
                 in_water &&
                 (water_escape_attempt_ >= 1 || (qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 5.0));
             const bool nav_trapped = trying_to_move && stuck_since_ >= 0.0 && (nav_now - stuck_since_) >= 10.0;
+            // Expose live stuck state over IPC so all clients show a clickable "Stuck Toon" popup button.
+            if (water_trapped || (in_water && qrg_in_water_since_ >= 0.0 && (nav_now - qrg_in_water_since_) >= 4.0)) {
+                nav_stuck_reason_ = "water";
+            } else if (trying_to_move && stuck_since_ >= 0.0 && (nav_now - stuck_since_) >= 6.0) {
+                nav_stuck_reason_ = "nav";
+            } else {
+                nav_stuck_reason_.clear();
+            }
             if ((water_trapped || nav_trapped) && nav_now >= stuck_gate_cooldown_until_) {
                 std::string zname = conn_->world().zone_short_name;
                 for (char& c : zname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1122,6 +1131,7 @@ void ClientApp::update_player(float dt) {
             }
         } else {
             stuck_since_ = -1.0;
+            nav_stuck_reason_.clear();
         }
         abilities_test(mk);
         melee_test(mk);
