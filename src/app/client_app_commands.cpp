@@ -1416,6 +1416,16 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                 peer_corpse_locked_until_ms_.erase(cid);
                 // Re-stagger remaining peers so all 23 do not race on the same tick.
                 corpse_first_seen_ms_[cid] = now_ms;
+            } else if (verb == "/epic_handoff") {
+                // Another box peer opened this corpse and left a NO DROP epic item specifically for us.
+                recently_looted_corpses_.erase(cid);
+                corpse_busy_until_ms_.erase(cid);
+                peer_corpse_locked_until_ms_.erase(cid);
+                corpse_first_seen_ms_.erase(cid);
+                epic_handoff_corpse_id_ = cid;
+                force_epic_corpse_check_until_ms_ = now_ms + 15000;
+                log::info("[epic_loot] char={} received handoff for corpse {} -> looting immediately",
+                          my_name, cid);
             } else if (verb == "/epic_corpse_empty") {
                 peer_corpse_locked_until_ms_.erase(cid);
                 recently_looted_corpses_[cid] = now_ms;
@@ -2694,6 +2704,15 @@ void ClientApp::evaluate_epic_loot_session() {
         if (should_loot) {
             slots_to_loot.push_back(slot);
             epic_manager_->mark_slot_looted(sess->corpse_id, slot, ctx.looter_character);
+        } else if ((final_outcome == epic::LootDecisionOutcome::LootForAnotherCharacter ||
+                    final_outcome == epic::LootDecisionOutcome::LeaveForAnotherGroup) &&
+                   !final_recipient.empty() && !iequals(final_recipient, ctx.looter_character)) {
+            const bool already_queued = std::any_of(
+                pending_epic_handoffs_.begin(), pending_epic_handoffs_.end(),
+                [&](const auto& h) { return h.first == sess->corpse_id && iequals(h.second, final_recipient); });
+            if (!already_queued) {
+                pending_epic_handoffs_.emplace_back(sess->corpse_id, final_recipient);
+            }
         }
     }
     if (!slots_to_loot.empty()) {
@@ -2872,6 +2891,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         pending_loot_retry_corpse_id_ = 0;
         if (sess->complete && sess->corpse_id != last_evaluated_epic_corpse_id_) {
             last_evaluated_epic_corpse_id_ = sess->corpse_id;
+            if (epic_handoff_corpse_id_ == sess->corpse_id) epic_handoff_corpse_id_ = 0;
             evaluate_epic_loot_session();
             recently_looted_corpses_[sess->corpse_id] = now_ms;
         } else if (sess->complete && sess->corpse_id == last_evaluated_epic_corpse_id_ &&
@@ -2893,6 +2913,21 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
 
     if (tick_loot_distance_retry(now_ms)) return;
     if (now_ms < loot_busy_pause_until_ms_) return;
+
+    // Loot window is now closed: notify any peers we left NO DROP epic items for so they loot immediately.
+    if (!pending_epic_handoffs_.empty() && bus_.connected()) {
+        auto handoffs = std::move(pending_epic_handoffs_);
+        pending_epic_handoffs_.clear();
+        // Send to the first waiting recipient first (they will chain-handoff any remaining items to the next peer).
+        const auto& [hcid, recipient] = handoffs.front();
+        ipc::CommandPacket pkt;
+        pkt.scope = ipc::CommandScope::TargetPeer;
+        pkt.target = recipient;
+        pkt.command = std::format("/epic_handoff {}", hcid);
+        bus_.send_command(std::move(pkt));
+        log::info("[epic_loot] char={} handed off corpse {} to {}",
+                  conn_->character_name(), hcid, recipient);
+    }
 
     last_evaluated_epic_corpse_id_ = 0;
     if (epic_auto_loot_opened_corpse_id_ != 0 && (now_ms - last_epic_loot_attempt_ms_) >= 1500) {
@@ -2988,8 +3023,9 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         if (sp.class_id >= 20 && sp.class_id <= 70) return false;
         return true;
     };
-    auto is_corpse_safe = [&](const game::Spawn& corpse) -> bool {
+    auto is_corpse_safe = [&](const game::Spawn& corpse, float dist_to_me, bool is_handoff) -> bool {
         if (std::abs(corpse.position.z - me->position.z) > kMaxCorpseZRadius) return false;
+        if (is_handoff || dist_to_me <= 22.0f) return true; // already standing over corpse or direct epic handoff
         if (anchor && !forced) {
             if (std::abs(corpse.position.z - anchor->position.z) > kMaxCorpseZRadius) return false;
             if (game::player_distance(&corpse.position, &anchor->position, 1.2f) > kMaxLeaderCorpseRadius) {
@@ -3029,17 +3065,25 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     float best_max_reach = 14.0f;
     for (const auto& [sid, sp] : world.spawns) {
         if (!sp.is_corpse || !sp.is_npc) continue;
-        if (recently_looted_corpses_.contains(sid)) continue;
+        const bool is_handoff = (epic_handoff_corpse_id_ != 0 && sid == epic_handoff_corpse_id_);
+        if (!is_handoff && recently_looted_corpses_.contains(sid)) continue;
         if (corpse_busy_until_ms_.contains(sid)) continue;
-        if (peer_corpse_locked_until_ms_.contains(sid)) continue;
+        if (!is_handoff && peer_corpse_locked_until_ms_.contains(sid)) continue;
         const float dist = game::player_distance(&sp.position, &me->position, 1.2f);
-        if (dist >= best_dist) continue;
-        if (!is_corpse_safe(sp)) continue;
-        const auto [seen_it, inserted] = corpse_first_seen_ms_.emplace(sid, now_ms);
-        if (now_ms < seen_it->second + stagger_ms) continue;
-        best_dist = dist;
+        if (!is_handoff && dist >= best_dist) continue;
+        if (is_handoff && dist > 120.0f) continue;
+        if (!is_corpse_safe(sp, dist, is_handoff)) continue;
+        if (!is_handoff) {
+            const auto [seen_it, inserted] = corpse_first_seen_ms_.emplace(sid, now_ms);
+            if (now_ms < seen_it->second + stagger_ms) continue;
+        }
+        best_dist = is_handoff ? -1.0f : dist;
         best_id = sid;
         best_max_reach = sp.heights.avatar_height * 1.6f + 12.0f;
+        if (is_handoff) break;
+    }
+    if (epic_handoff_corpse_id_ != 0 && !world.spawns.contains(epic_handoff_corpse_id_)) {
+        epic_handoff_corpse_id_ = 0;
     }
     if (best_id == 0) {
         if (epic_walking_corpse_id_ != 0 && nav_ && nav_->has_goal()) nav_->stop("");

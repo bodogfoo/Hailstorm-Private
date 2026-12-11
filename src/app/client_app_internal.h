@@ -1279,6 +1279,8 @@ private:
     std::uint32_t epic_auto_loot_opened_corpse_id_ = 0;
     std::uint32_t epic_walking_corpse_id_ = 0;
     std::uint32_t epic_locked_corpse_id_ = 0;
+    std::uint32_t epic_handoff_corpse_id_ = 0;
+    std::vector<std::pair<std::uint32_t, std::string>> pending_epic_handoffs_;
     std::uint32_t pending_loot_retry_corpse_id_ = 0;
     std::uint64_t pending_loot_retry_until_ms_ = 0;
     std::uint64_t last_loot_retry_nav_ms_ = 0;
