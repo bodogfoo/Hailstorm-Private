@@ -1635,8 +1635,21 @@ private:
     glm::vec3 last_velocity_{0.0f};               // the last frame's SpeedX/Y/Z (hide checks)
     bool follow_detour_ = false;          // /follow's last step went round by the mesh (for the log)
     bool follow_assist_strafed_ = false;  // this frame's strafe was /follow's mesh help, not the player's
+    enum class WaterEscapeState : std::uint8_t {
+        Idle = 0,
+        ClimbUp,
+        BackOut,
+        SweepSide,
+    };
+    WaterEscapeState water_escape_state_ = WaterEscapeState::Idle;
     glm::vec3 water_escape_anchor_{0.0f};
+    glm::vec3 water_escape_sweep_anchor_{0.0f};
     double water_escape_since_ = -1.0;
+    double water_escape_phase_at_ = -1.0;
+    double water_escape_sweep_moved_at_ = -1.0;
+    double water_escape_last_auto_ = -1.0;
+    float water_escape_blocked_yaw_ = 0.0f;
+    int water_escape_attempt_ = 0;
     bool water_escape_pitched_ = false;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)

@@ -854,54 +854,131 @@ void ClientApp::update_player(float dt) {
         }
         // Water-obstacle escape: if a character is auto-following or navigating in water and stalls
         // against a bank, dock overhang, piling, or submerged ledge:
-        //  - 0.45s..1.4s: look UP + forward + jump (climbs straight out of normal banks/ledges).
-        //  - 1.4s+: repeating 2.2s cycle: back up + strafe sideways for 0.7s to clear dock overhangs/pilings,
-        //    then look UP + forward + jump for 1.5s to swim-jump onto the dock/shore.
+        //  - ClimbUp (0.5s..1.4s): look UP + forward + jump (climbs straight out of normal banks/ledges).
+        //  - BackOut (1.0s committed): turn 180 deg away from the blocked heading and swim/run forward
+        //    out from under dock overhangs/pilings (uses forward, never back, so /follow stays active).
+        //  - SweepSide (2.4s..6.0s committed): turn ~83 deg sideways (alternating left/right each attempt)
+        //    and swim/run along the dock/shore while pulsing pitch-up + jump to climb out onto dry land.
         const bool in_water =
             (motion_body_wet_ >= 5 || assets::is_water_type(motion_head_wet_) ||
-             (zone_ && !zone_->regions.empty() && zone_->regions.lookup(feet_).is_water()));
-        const bool auto_moving_water = (follow_move_ || nav_active_move) && !player_moved;
-        if (in_water && auto_moving_water) {
-            if (water_escape_since_ < 0.0 ||
-                glm::length(glm::vec2(feet_ - water_escape_anchor_)) >= 2.0f) {
-                water_escape_anchor_ = feet_;
-                water_escape_since_ = nav_now;
-            } else {
-                const double stuck_secs = nav_now - water_escape_since_;
-                if (stuck_secs >= 0.45 && stuck_secs < 1.4) {
-                    pitch_ = 1.15f; // look up to trigger DoSwimJump
-                    mk.forward = true;
-                    mk.jump = true;
-                    water_escape_pitched_ = true;
-                } else if (stuck_secs >= 1.4) {
-                    const double elapsed = stuck_secs - 1.4;
-                    const int cycle_idx = static_cast<int>(elapsed / 2.2);
-                    const double phase_t = elapsed - static_cast<double>(cycle_idx) * 2.2;
-                    water_escape_pitched_ = true;
-                    if (phase_t < 0.7) {
-                        // Back out from under dock overhang and slide past pilings.
-                        pitch_ = 0.0f;
-                        mk.forward = false;
-                        mk.back = true;
-                        mk.jump = false;
-                        mk.strafe_left = (cycle_idx % 2 == 0);
-                        mk.strafe_right = (cycle_idx % 2 == 1);
-                    } else {
-                        // Now clear of overhang: look strongly UP + push forward + jump to climb out.
-                        pitch_ = 1.2f;
-                        mk.back = false;
-                        mk.forward = true;
-                        mk.jump = true;
-                        mk.strafe_left = false;
-                        mk.strafe_right = false;
-                    }
-                }
+             (zone_ && !zone_->regions.empty() &&
+              (zone_->regions.lookup(feet_).is_water() ||
+               zone_->regions.lookup(feet_ + glm::vec3(0.0f, 0.0f, 0.75f)).is_water() ||
+               zone_->regions.lookup(feet_ + glm::vec3(0.0f, 0.0f, 2.0f)).is_water())));
+        const bool raw_auto_moving = (follow_move_ || nav_active_move) && !player_moved;
+        if (raw_auto_moving) water_escape_last_auto_ = nav_now;
+        const bool auto_moving_water =
+            !player_moved &&
+            (raw_auto_moving ||
+             (water_escape_state_ != WaterEscapeState::Idle && water_escape_last_auto_ >= 0.0 &&
+              (nav_now - water_escape_last_auto_) < 1.5));
+
+        if (!in_water || !auto_moving_water) {
+            if (water_escape_state_ != WaterEscapeState::Idle) {
+                log::info("water-escape: {} at ({:.1f}, {:.1f}, {:.1f})",
+                          !in_water ? "escaped water" : "cancelled", feet_.x, feet_.y, feet_.z);
             }
-        } else {
+            water_escape_state_ = WaterEscapeState::Idle;
             water_escape_since_ = -1.0;
+            water_escape_phase_at_ = -1.0;
+            water_escape_attempt_ = 0;
             if (!in_water && water_escape_pitched_) {
                 pitch_ = 0.0f;
                 water_escape_pitched_ = false;
+            }
+        } else {
+            switch (water_escape_state_) {
+            case WaterEscapeState::Idle: {
+                const float moved = glm::length(glm::vec2(feet_ - water_escape_anchor_));
+                if (water_escape_since_ < 0.0 || moved >= 2.5f) {
+                    if (moved >= 12.0f) water_escape_attempt_ = 0;
+                    water_escape_anchor_ = feet_;
+                    water_escape_since_ = nav_now;
+                } else if (nav_now - water_escape_since_ >= 0.5) {
+                    water_escape_blocked_yaw_ = yaw_;
+                    water_escape_state_ = WaterEscapeState::ClimbUp;
+                    water_escape_phase_at_ = nav_now;
+                    log::info("water-escape: climb-up at ({:.1f}, {:.1f}, {:.1f}) body_wet={} attempt={}",
+                              feet_.x, feet_.y, feet_.z, motion_body_wet_, water_escape_attempt_ + 1);
+                }
+                break;
+            }
+            case WaterEscapeState::ClimbUp: {
+                pitch_ = 1.18f; // look up to trigger DoSwimJump
+                mk.forward = true;
+                mk.back = false;
+                mk.jump = true;
+                mk.strafe_left = false;
+                mk.strafe_right = false;
+                water_escape_pitched_ = true;
+                if (glm::length(glm::vec2(feet_ - water_escape_anchor_)) >= 4.0f) {
+                    water_escape_state_ = WaterEscapeState::Idle;
+                    water_escape_anchor_ = feet_;
+                    water_escape_since_ = nav_now;
+                } else if (nav_now - water_escape_phase_at_ >= 0.9) {
+                    ++water_escape_attempt_;
+                    water_escape_state_ = WaterEscapeState::BackOut;
+                    water_escape_phase_at_ = nav_now;
+                    log::info("water-escape: back-out (turn 180) at ({:.1f}, {:.1f}, {:.1f}) blocked_yaw={:.2f} attempt={}",
+                              feet_.x, feet_.y, feet_.z, water_escape_blocked_yaw_, water_escape_attempt_);
+                }
+                break;
+            }
+            case WaterEscapeState::BackOut: {
+                // Committed 180-deg turn + forward swim/run out from under dock overhang.
+                yaw_ = water_escape_blocked_yaw_ + glm::pi<float>();
+                pitch_ = 0.0f;
+                mk.forward = true;
+                mk.back = false;
+                mk.jump = false;
+                mk.strafe_left = false;
+                mk.strafe_right = false;
+                water_escape_pitched_ = true;
+                const double back_elapsed = nav_now - water_escape_phase_at_;
+                const float cleared = glm::length(glm::vec2(feet_ - water_escape_anchor_));
+                if (back_elapsed >= 1.0 || (back_elapsed >= 0.5 && cleared >= 8.0f)) {
+                    water_escape_state_ = WaterEscapeState::SweepSide;
+                    water_escape_phase_at_ = nav_now;
+                    water_escape_sweep_anchor_ = feet_;
+                    water_escape_sweep_moved_at_ = nav_now;
+                    log::info("water-escape: sweep-{} at ({:.1f}, {:.1f}, {:.1f}) cleared={:.1f} attempt={}",
+                              (water_escape_attempt_ % 2 == 1) ? "left" : "right",
+                              feet_.x, feet_.y, feet_.z, cleared, water_escape_attempt_);
+                }
+                break;
+            }
+            case WaterEscapeState::SweepSide: {
+                // Committed lateral sweep along the dock/shore to get past overhangs and climb out.
+                const float side_sign = (water_escape_attempt_ % 2 == 1) ? 1.0f : -1.0f;
+                yaw_ = water_escape_blocked_yaw_ + side_sign * (glm::half_pi<float>() * 0.92f);
+                mk.forward = true;
+                mk.back = false;
+                mk.strafe_left = false;
+                mk.strafe_right = false;
+                const double sweep_elapsed = nav_now - water_escape_phase_at_;
+                const double sweep_dur = std::min(2.4 + 1.2 * static_cast<double>(water_escape_attempt_ - 1), 6.0);
+                // Pulse look-up + jump during sweep so we climb out as soon as we reach a bank/edge.
+                const bool climb_pulse = std::fmod(sweep_elapsed, 0.6) < 0.35;
+                pitch_ = climb_pulse ? 1.15f : 0.15f;
+                mk.jump = climb_pulse;
+                water_escape_pitched_ = true;
+                if (glm::length(glm::vec2(feet_ - water_escape_sweep_anchor_)) >= 2.0f) {
+                    water_escape_sweep_anchor_ = feet_;
+                    water_escape_sweep_moved_at_ = nav_now;
+                }
+                const bool sweep_stalled = (sweep_elapsed >= 0.8 && (nav_now - water_escape_sweep_moved_at_) >= 0.7);
+                if (sweep_elapsed >= sweep_dur || sweep_stalled) {
+                    log::info("water-escape: sweep {} at ({:.1f}, {:.1f}, {:.1f}) after {:.1f}s",
+                              sweep_stalled ? "stalled (flipping next)" : "done",
+                              feet_.x, feet_.y, feet_.z, sweep_elapsed);
+                    water_escape_state_ = WaterEscapeState::Idle;
+                    water_escape_anchor_ = feet_;
+                    water_escape_since_ = nav_now;
+                    pitch_ = 0.0f;
+                    water_escape_pitched_ = false;
+                }
+                break;
+            }
             }
         }
         abilities_test(mk);
