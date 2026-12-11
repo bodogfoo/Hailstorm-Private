@@ -1022,6 +1022,93 @@ void ClientApp::update_player(float dt) {
             }
             }
         }
+
+        // Stuck self-awareness (Surefall Glade / qrg):
+        // If a character is trying to auto-navigate/follow and stays trapped (either >= 3 failed
+        // water-escape cycles OR immobile within 3u for >= 10s while trying to move), stop moving
+        // and right-click "Noobie Item v1" (worn or in bags) to cast Surefall Glade and teleport
+        // cleanly to the safe area of the zone.
+        if (stuck_gate_hold_until_ > 0.0) {
+            const bool teleported = glm::length(glm::vec2(feet_ - stuck_gate_from_)) >= 20.0f;
+            if (player_moved || teleported || nav_now >= stuck_gate_hold_until_) {
+                if (teleported) {
+                    log::info("[stuck] char={} teleported to safe spot ({:.1f}, {:.1f}, {:.1f})",
+                              conn_->character_name(), feet_.x, feet_.y, feet_.z);
+                }
+                stuck_gate_hold_until_ = -1.0;
+                stuck_since_ = -1.0;
+                water_escape_state_ = WaterEscapeState::Idle;
+                water_escape_since_ = -1.0;
+                water_escape_attempt_ = 0;
+            } else {
+                // Hold still so Noobie Item v1 cast is never interrupted by /nav or /follow.
+                mk.forward = false;
+                mk.back = false;
+                mk.strafe_left = false;
+                mk.strafe_right = false;
+                mk.jump = false;
+                movement_.set_autorun(0);
+            }
+        } else if (!player_moved && !conn_->player_status().dead && !conn_->stunned() &&
+                   !conn_->spell_state().casting.casting() &&
+                   (follow_move_ || nav_active_move || water_escape_state_ != WaterEscapeState::Idle)) {
+            if (stuck_since_ < 0.0 || glm::length(glm::vec2(feet_ - stuck_anchor_)) >= 3.0f) {
+                stuck_anchor_ = feet_;
+                stuck_since_ = nav_now;
+            } else {
+                const bool water_trapped = (in_water && water_escape_attempt_ >= 3);
+                const bool nav_trapped = (nav_now - stuck_since_) >= 10.0;
+                if ((water_trapped || nav_trapped) && nav_now >= stuck_gate_cooldown_until_) {
+                    std::string zname = conn_->world().zone_short_name;
+                    for (char& c : zname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (zname == "qrg") {
+                        auto is_noobie_v1 = [](const std::string& name) {
+                            std::string low = name;
+                            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            return low == "noobie item v1";
+                        };
+                        std::optional<net::ItemSlot> v1_slot;
+                        for (const auto& [key, item] : conn_->inventory().items()) {
+                            if (key.first != net::kInvPossessions) continue;
+                            if (is_noobie_v1(item.name)) {
+                                v1_slot = net::ItemSlot::possessions(key.second);
+                                break;
+                            }
+                            for (const auto& b : item.contents) {
+                                if (is_noobie_v1(b.item.name)) {
+                                    v1_slot = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
+                                    break;
+                                }
+                            }
+                            if (v1_slot) break;
+                        }
+                        if (v1_slot) {
+                            if (nav_ && nav_->has_goal()) nav_->stop("");
+                            mk.forward = false;
+                            mk.back = false;
+                            mk.strafe_left = false;
+                            mk.strafe_right = false;
+                            mk.jump = false;
+                            movement_.set_autorun(0);
+                            if (conn_->sitting()) conn_->set_sitting(false);
+                            stuck_gate_from_ = feet_;
+                            stuck_gate_hold_until_ = nav_now + 4.5;
+                            stuck_gate_cooldown_until_ = nav_now + 20.0;
+                            stuck_since_ = -1.0;
+                            water_escape_state_ = WaterEscapeState::Idle;
+                            water_escape_since_ = -1.0;
+                            water_escape_attempt_ = 0;
+                            log::info("[stuck] char={} stuck at ({:.1f}, {:.1f}, {:.1f}) in qrg -> clicking \"Noobie Item v1\" (slot {}/{})",
+                                      conn_->character_name(), feet_.x, feet_.y, feet_.z, v1_slot->slot, v1_slot->sub);
+                            conn_->show_chat("Stuck detected — casting Noobie Item v1 to teleport to safe area...", 15);
+                            conn_->use_item(*v1_slot);
+                        }
+                    }
+                }
+            }
+        } else {
+            stuck_since_ = -1.0;
+        }
         abilities_test(mk);
         melee_test(mk);
         // The isometric camera's mouse look turns the camera alone: to the controls it is the camera behind the

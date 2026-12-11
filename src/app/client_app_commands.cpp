@@ -3186,15 +3186,26 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
         return s == net::kSlotPrimary || s == net::kSlotSecondary || s == net::kSlotRange;
     };
 
+    // Helper to iterate all general-inventory items (both top-level general slots 23..32 and bag contents).
+    auto for_each_general_item = [&](const auto& fn) {
+        for (const auto& [key, item] : inv.items()) {
+            if (key.first != net::kInvPossessions) continue;
+            if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
+            if (fn(net::ItemSlot::possessions(key.second), item)) return;
+            for (const auto& b : item.contents) {
+                if (fn(net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index)), b.item)) return;
+            }
+        }
+    };
+
     // Priority 1: If "Noobie Item v2" is in bags and not worn in Charm slot (0), equip it and keep old charm in bag.
     {
         const net::Item* cur_charm = inv.at(net::ItemSlot::possessions(net::kSlotCharm));
         const bool already_v2 = cur_charm && iequals(cur_charm->name, "Noobie Item v2");
         if (!already_v2) {
-            for (const auto& [key, item] : inv.items()) {
-                if (key.first < net::kSlotGeneral1 || key.first > net::kSlotGeneral10) continue;
-                if (!iequals(item.name, "Noobie Item v2")) continue;
-                const net::ItemSlot src_slot = net::ItemSlot::possessions(key.first, key.second);
+            bool started = false;
+            for_each_general_item([&](const net::ItemSlot& src_slot, const net::Item& item) -> bool {
+                if (!iequals(item.name, "Noobie Item v2")) return false;
                 auto_equip_ = {};
                 auto_equip_.phase = AutoEquipState::Phase::WaitingPickup;
                 auto_equip_.source_slot = src_slot;
@@ -3208,20 +3219,19 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
                 }
                 auto_equip_.step_ms = now_ms;
                 conn_->click_slot(src_slot);
-                return;
-            }
+                started = true;
+                return true;
+            });
+            if (started) return;
         }
     }
 
     // Priority 2: Armor upgrades (equip & destroy lesser armor) and Weapon upgrades (equip & keep old weapon in bag).
-    for (const auto& [key, item] : inv.items()) {
-        const std::int16_t main_slot = key.first;
-        const std::int16_t sub_slot = key.second;
-        if (main_slot < net::kSlotGeneral1 || main_slot > net::kSlotGeneral10) continue;
-        if (item.equip_slots == 0 || item.is_bag() || item.no_rent == 0) continue;
+    for_each_general_item([&](const net::ItemSlot& src_slot, const net::Item& item) -> bool {
+        if (item.equip_slots == 0 || item.is_bag() || item.no_rent == 0) return false;
 
         auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
-        if (!cmp || !cmp->usable || cmp->slots.empty()) continue;
+        if (!cmp || !cmp->usable || cmp->slots.empty()) return false;
 
         for (const auto& sc : cmp->slots) {
             const bool armor_slot = epic::is_auto_equip_armor_slot(sc.slot);
@@ -3239,7 +3249,6 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
             const net::Item* old_item = inv.at(net::ItemSlot::possessions(static_cast<std::int16_t>(sc.slot)));
             if (old_item && old_item->id == item.id) continue;
 
-            const net::ItemSlot src_slot = net::ItemSlot::possessions(main_slot, sub_slot);
             auto_equip_ = {};
             auto_equip_.phase = AutoEquipState::Phase::WaitingPickup;
             auto_equip_.source_slot = src_slot;
@@ -3255,9 +3264,10 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
             }
             auto_equip_.step_ms = now_ms;
             conn_->click_slot(src_slot);
-            return;
+            return true;
         }
-    }
+        return false;
+    });
 }
 
 void ClientApp::start_pocket_porter(std::string dest_zone, std::string move_target, bool stop_at_entrance) {

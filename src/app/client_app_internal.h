@@ -1652,6 +1652,13 @@ private:
     int water_escape_attempt_ = 0;
     bool water_escape_pitched_ = false;
     bool water_escape_crouched_ = false;
+    // General stuck self-awareness: if stuck in Surefall Glade (qrg), click "Noobie Item v1"
+    // to teleport to the safe area of the zone, holding movement still while the cast completes.
+    glm::vec3 stuck_anchor_{0.0f};
+    glm::vec3 stuck_gate_from_{0.0f};
+    double stuck_since_ = -1.0;
+    double stuck_gate_hold_until_ = -1.0;
+    double stuck_gate_cooldown_until_ = -1.0;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
     bool enhanced_follow_motion_ = false; // only this controller owns the generated autorun bit
