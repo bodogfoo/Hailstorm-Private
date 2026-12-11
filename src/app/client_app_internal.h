@@ -1303,6 +1303,30 @@ private:
     std::uint32_t last_auto_aa_points_before_ = 0;
     std::uint32_t last_auto_aa_rank_id_ = 0;
     std::uint8_t auto_aa_stale_count_ = 0;
+    struct PocketPorterState {
+        enum class Phase : std::uint8_t {
+            Idle,
+            StopSettle,      // waiting 300ms after stopping movement/follow before clicking Summon Teleporter
+            WaitSpawn,       // waiting for personal Pocket Porter NPC to appear near us
+            WaitTargetSay,   // targeted personal porter, waiting 250ms then sending /say <zone>
+            WaitZoneChange,  // waiting for zone short name to change (retries /say up to 3x)
+            PostZoneMove,    // zoned in; waiting for player_ready_ to walk to target_char (if !stop_at_entrance)
+        };
+        Phase phase = Phase::Idle;
+        std::string dest_zone;
+        std::string start_zone;
+        std::string post_zone_move_target; // empty if stop_at_entrance
+        bool stop_at_entrance = false;
+        bool had_summon_item = false;
+        std::uint32_t porter_spawn_id = 0;
+        std::unordered_set<std::uint32_t> pre_existing_spawns;
+        int say_attempts = 0;
+        std::uint64_t phase_ms = 0;
+        std::uint64_t started_ms = 0;
+    };
+    PocketPorterState pocket_porter_{};
+    void start_pocket_porter(std::string dest_zone, std::string move_target = {}, bool stop_at_entrance = false);
+    void tick_pocket_porter(std::uint64_t now_ms);
     void scan_epic_self();
     void on_too_far_to_loot();
     void on_corpse_busy();

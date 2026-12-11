@@ -876,6 +876,12 @@ void ClientApp::tick_combat_controller() {
         return;
     }
     HailstoneCombatAdapter actions(conn_.get(), nav_.get(), &ui_host_);
+    tick_pocket_porter(now_ms);
+    const bool porting_active =
+        pocket_porter_.phase != PocketPorterState::Phase::Idle &&
+        pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove;
+    if (porting_active) return;
+
     const bool combat_or_assist_active =
         conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
         !last_combat_snapshot_.xtarget_haters.empty();
@@ -1844,6 +1850,79 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         return ack;
     }
 
+    if (verb == "/tome") {
+        if (!in_game) {
+            ack.ok = false;
+            ack.message = "cannot move/port while not in game";
+            return ack;
+        }
+        std::string_view trest = rest;
+        const std::string target_char = game::next_cmd_arg(trest);
+        const std::string target_zone = lower_str(game::next_cmd_arg(trest));
+        const std::string stop_tok = lower_str(game::next_cmd_arg(trest));
+        const bool stop_at_entrance = (stop_tok == "1" || stop_tok == "true" || stop_tok == "stop");
+
+        if (target_char.empty() && target_zone.empty()) {
+            ack.ok = false;
+            ack.message = "tome requires target character or zone";
+            return ack;
+        }
+        // If we are the target character ourselves, do nothing.
+        if (!target_char.empty() && iequals(target_char, conn_->character_name())) {
+            ack.ok = true;
+            ack.message = "already at target (self)";
+            return ack;
+        }
+
+        const std::string my_zone = lower_str(conn_->world().zone_short_name);
+        if (!target_zone.empty() && my_zone != target_zone) {
+            start_pocket_porter(target_zone, stop_at_entrance ? std::string{} : target_char, stop_at_entrance);
+            ack.ok = true;
+            ack.message = std::format("TOME_PORT: summoning pocket porter -> {} ({})",
+                                      target_zone, stop_at_entrance ? "stop at entrance" : ("move to " + target_char));
+            return ack;
+        }
+
+        // Already in the same zone.
+        if (stop_at_entrance) {
+            conn_->stop_follow(false);
+            if (nav_) nav_->stop("");
+            conn_->show_chat(std::format("To Me: already in {} (stop at zone entrance enabled).", my_zone), 15);
+            ack.ok = true;
+            ack.message = "already in zone (stopped)";
+            return ack;
+        }
+
+        // Move to target_char in this zone.
+        std::uint32_t target_sid = 0;
+        for (const auto& [sid, sp] : conn_->world().spawns) {
+            if (!sp.is_npc && !sp.is_corpse && iequals(sp.name, target_char)) {
+                target_sid = sid;
+                break;
+            }
+        }
+        if (target_sid != 0) {
+            epic_walking_corpse_id_ = 0;
+            if (conn_->sitting()) conn_->set_sitting(false);
+            if (combat_engine_) {
+                combat_engine_->set_follow_target(target_char);
+                combat_engine_->set_movement_mode(combat::MovementMode::Follow);
+            }
+            if (nav_) nav_->go_to_spawn(target_sid, 8.0f);
+            else {
+                conn_->set_target(target_sid);
+                conn_->send_command("/follow");
+            }
+            conn_->show_chat(std::format("To Me: moving to {} in {}.", target_char, my_zone), 15);
+            ack.ok = true;
+            ack.message = std::format("TOME_MOVE: moving to {}", target_char);
+            return ack;
+        }
+        ack.ok = false;
+        ack.message = std::format("TOME_FAIL: '{}' not found in {}", target_char, my_zone);
+        return ack;
+    }
+
     if (verb == "/porter" || verb == "/porterall") {
         if (!in_game) {
             ack.ok = false;
@@ -1859,7 +1938,6 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         }
         std::string driver;
         std::string mode = "auto";
-        std::string porter_npc = config_.get_string("commander.porter_npc", "Porter");
         while (!prest.empty()) {
             std::string tok = game::next_cmd_arg(prest);
             if (tok.empty()) break;
@@ -1868,114 +1946,42 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                 driver = tok.substr(7);
             } else if (low.starts_with("mode=")) {
                 mode = lower_str(tok.substr(5));
-            } else if (low.starts_with("npc=")) {
-                porter_npc = tok.substr(4);
             }
         }
-        if (porter_npc.empty()) porter_npc = "Porter";
 
-        // Freeze active chase/follow before interacting with Porter (matches MQ Commander 5 porter_go flow).
-        conn_->stop_follow(false);
-        if (combat_engine_) {
-            if (combat_engine_->profile().movement_mode == combat::MovementMode::Follow)
-                combat_engine_->set_movement_mode(combat::MovementMode::None);
-            if (!driver.empty()) combat_engine_->set_follow_target(driver);
-        }
-
-        // 1) Delegate to scripts/porter_go.lua when installed (unless explicitly forced to native mode).
-        if (mode != "native" && automation_) {
+        if (mode == "script" && automation_) {
             std::error_code ec;
             const auto scripts_root = platform::scripts_dir();
             const bool has_porter_script =
                 std::filesystem::is_regular_file(scripts_root / "porter_go.lua", ec) ||
                 std::filesystem::is_regular_file(scripts_root / "porter_go" / "init.lua", ec);
             if (has_porter_script) {
+                conn_->stop_follow(false);
+                if (nav_) nav_->stop("");
                 std::vector<std::string> script_args;
                 script_args.push_back(zone);
                 if (!driver.empty()) script_args.push_back("driver=" + driver);
                 std::string why;
                 if (automation_->scripts().run("porter_go", script_args, &why)) {
                     ack.ok = true;
-                    ack.message = driver.empty()
-                                      ? std::format("PORTER_START: porter_go {}", zone)
-                                      : std::format("PORTER_START: porter_go {} driver={}", zone, driver);
+                    ack.message = std::format("PORTER_START: porter_go {}", zone);
                     return ack;
                 }
-                if (mode == "script") {
-                    ack.ok = false;
-                    ack.message = why.empty() ? "failed to start porter_go" : why;
-                    return ack;
-                }
-            } else if (mode == "script") {
                 ack.ok = false;
-                ack.message = "porter_go.lua not found in scripts/ directory";
+                ack.message = why.empty() ? "failed to start porter_go" : why;
                 return ack;
             }
-        }
-
-        // 2) Native Hailstone Porter execution: locate nearest Porter NPC, target it, and /say <zone>.
-        const game::Spawn* me = conn_->world().player();
-        const std::string want_low = lower_str(porter_npc);
-        std::uint32_t best_exact_id = 0;
-        std::string best_exact_name;
-        float best_exact_dist = std::numeric_limits<float>::max();
-        std::uint32_t best_partial_id = 0;
-        std::string best_partial_name;
-        float best_partial_dist = std::numeric_limits<float>::max();
-
-        for (const auto& [sid, sp] : conn_->world().spawns) {
-            if (!sp.is_npc || sp.is_corpse) continue;
-            const std::string disp = game::display_name(sp.name);
-            const std::string disp_low = lower_str(disp);
-            const std::string raw_low = lower_str(sp.name);
-            float dist = 0.0f;
-            if (me) {
-                const float dx = sp.position.x - me->position.x;
-                const float dy = sp.position.y - me->position.y;
-                const float dz = sp.position.z - me->position.z;
-                dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            }
-            if (disp_low == want_low || raw_low == want_low) {
-                if (dist < best_exact_dist) {
-                    best_exact_dist = dist;
-                    best_exact_id = sid;
-                    best_exact_name = disp;
-                }
-            } else if (disp_low.find(want_low) != std::string::npos ||
-                       raw_low.find(want_low) != std::string::npos ||
-                       disp_low.find("teleporter") != std::string::npos) {
-                if (dist < best_partial_dist) {
-                    best_partial_dist = dist;
-                    best_partial_id = sid;
-                    best_partial_name = disp;
-                }
-            }
-        }
-
-        const std::uint32_t chosen_id = best_exact_id != 0 ? best_exact_id : best_partial_id;
-        const std::string& chosen_name = best_exact_id != 0 ? best_exact_name : best_partial_name;
-        const float chosen_dist = best_exact_id != 0 ? best_exact_dist : best_partial_dist;
-        if (chosen_id != 0) {
-            conn_->set_target(chosen_id);
-            conn_->send_command("/say " + zone);
-            ack.ok = true;
-            ack.message = std::format("PORTER_SAID: targeted {} ({:.0f}u) -> /say {}",
-                                      chosen_name, chosen_dist, zone);
+            ack.ok = false;
+            ack.message = "porter_go.lua not found in scripts/ directory";
             return ack;
         }
 
-        const std::string summon_cmd = config_.get_string("commander.summon_porter_cmd", "");
-        if (!summon_cmd.empty() && summon_cmd.front() == '/') {
-            conn_->send_command(summon_cmd);
-            ack.ok = true;
-            ack.message = std::format("PORTER_SUMMON: dispatched '{}'; retry /porter {} once Porter spawns",
-                                      summon_cmd, zone);
-            return ack;
+        if (!driver.empty() && combat_engine_) {
+            combat_engine_->set_follow_target(driver);
         }
-
-        ack.ok = false;
-        ack.message = std::format("PORTER_FAIL: no '{}' NPC found in zone (stand near Porter or install scripts/porter_go.lua)",
-                                  porter_npc);
+        start_pocket_porter(zone, {}, false);
+        ack.ok = true;
+        ack.message = std::format("PORTER_START: summoning pocket porter -> {}", zone);
         return ack;
     }
 
@@ -2359,6 +2365,39 @@ bool ClientApp::handle_commander_command(std::string_view action, std::string_vi
         slash_cmd = who.empty() ? "/tptome" : ("/tptome " + who);
     } else if (act == "tp_here") {
         slash_cmd = arg.empty() ? "/tphere" : ("/tphere " + std::string(arg));
+    } else if (act == "to_me") {
+        // arg format: "<stop_at_entrance:0|1> [dest_char] [dest_zone]"
+        std::string_view a = arg;
+        const std::string stop_flag = game::next_cmd_arg(a);
+        std::string dest_char = game::next_cmd_arg(a);
+        std::string dest_zone = game::next_cmd_arg(a);
+        if (dest_char.empty()) {
+            // Default to Main Assist if configured and found on bus, else local character.
+            if (combat_engine_ && !combat_engine_->profile().assist_target.empty()) {
+                dest_char = combat_engine_->profile().assist_target;
+            } else {
+                dest_char = local_char;
+            }
+        }
+        if (dest_zone.empty()) {
+            if (iequals(dest_char, local_char) && conn_) {
+                dest_zone = conn_->world().zone_short_name;
+            } else if (bus_.connected()) {
+                for (const auto& peer : bus_.cached_roster()) {
+                    if (iequals(peer.character_name, dest_char) && !peer.zone_short.empty()) {
+                        dest_zone = peer.zone_short;
+                        break;
+                    }
+                }
+            }
+            if (dest_zone.empty() && conn_) dest_zone = conn_->world().zone_short_name;
+        }
+        if (dest_zone.empty()) {
+            out_msg = "Cannot determine destination zone for To Me";
+            return false;
+        }
+        const std::string stop_s = (stop_flag == "1" || stop_flag == "true" || stop_flag == "stop") ? "1" : "0";
+        slash_cmd = std::format("/tome {} {} {}", dest_char, dest_zone, stop_s);
     } else if (act == "porter_all" || act == "porter") {
         std::string_view parg = arg;
         while (!parg.empty() && (parg.front() == ' ' || parg.front() == '\t')) parg.remove_prefix(1);
@@ -3106,6 +3145,208 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
             auto_equip_.step_ms = now_ms;
             conn_->click_slot(src_slot);
             return;
+        }
+    }
+}
+
+void ClientApp::start_pocket_porter(std::string dest_zone, std::string move_target, bool stop_at_entrance) {
+    if (!conn_ || dest_zone.empty()) return;
+    const std::uint64_t now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+
+    // Freeze movement, follow, nav, and auto-loot cleanly before summoning Pocket Porter.
+    conn_->stop_follow(false);
+    if (nav_) nav_->stop("");
+    epic_walking_corpse_id_ = 0;
+    pending_loot_retry_corpse_id_ = 0;
+    if (conn_->sitting()) conn_->set_sitting(false);
+    if (combat_engine_ && combat_engine_->profile().movement_mode == combat::MovementMode::Follow) {
+        combat_engine_->set_movement_mode(combat::MovementMode::None);
+    }
+
+    pocket_porter_ = {};
+    pocket_porter_.phase = PocketPorterState::Phase::StopSettle;
+    pocket_porter_.dest_zone = std::move(dest_zone);
+    pocket_porter_.start_zone = conn_->world().zone_short_name;
+    pocket_porter_.post_zone_move_target = std::move(move_target);
+    pocket_porter_.stop_at_entrance = stop_at_entrance;
+    pocket_porter_.phase_ms = now_ms;
+    pocket_porter_.started_ms = now_ms;
+    for (const auto& [sid, sp] : conn_->world().spawns) {
+        if (sp.is_npc && !sp.is_corpse) pocket_porter_.pre_existing_spawns.insert(sid);
+    }
+    log::info("[porter] char={} starting pocket porter -> {} (from {}, stop_at_entrance={}, move_target={})",
+              conn_->character_name(), pocket_porter_.dest_zone, pocket_porter_.start_zone,
+              stop_at_entrance ? "true" : "false",
+              pocket_porter_.post_zone_move_target.empty() ? "<none>" : pocket_porter_.post_zone_move_target);
+    conn_->show_chat(std::format("Pocket Porter: stopping & summoning porter for {}...", pocket_porter_.dest_zone), 15);
+}
+
+void ClientApp::tick_pocket_porter(std::uint64_t now_ms) {
+    if (pocket_porter_.phase == PocketPorterState::Phase::Idle || !conn_) return;
+
+    auto lower_s = [](std::string_view sv) {
+        std::string out(sv);
+        for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return out;
+    };
+
+    // Detect zone change!
+    if (pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove) {
+        const std::string cur_zone = conn_->world().zone_short_name;
+        if (screen_ == Screen::InGame && !cur_zone.empty() && !iequals(cur_zone, pocket_porter_.start_zone)) {
+            log::info("[porter] char={} zoned {} -> {}", conn_->character_name(), pocket_porter_.start_zone, cur_zone);
+            if (!pocket_porter_.stop_at_entrance && !pocket_porter_.post_zone_move_target.empty()) {
+                pocket_porter_.phase = PocketPorterState::Phase::PostZoneMove;
+                pocket_porter_.phase_ms = now_ms;
+            } else {
+                conn_->stop_follow(false);
+                if (nav_) nav_->stop("");
+                conn_->show_chat(std::format("Pocket Porter: arrived in {} (stopped at zone entrance).", cur_zone), 15);
+                pocket_porter_ = {};
+            }
+            return;
+        }
+        // Overall safety timeout (25s)
+        if ((now_ms - pocket_porter_.started_ms) >= 25000) {
+            log::warn("[porter] char={} timed out porting to {}", conn_->character_name(), pocket_porter_.dest_zone);
+            conn_->show_chat(std::format("Pocket Porter: timed out porting to {}.", pocket_porter_.dest_zone), 0xd);
+            pocket_porter_ = {};
+            return;
+        }
+    }
+
+    if (screen_ != Screen::InGame || !player_ready_) return;
+
+    if (pocket_porter_.phase == PocketPorterState::Phase::PostZoneMove) {
+        if ((now_ms - pocket_porter_.phase_ms) < 1200) return; // let spawns settle after zone-in
+        std::uint32_t target_sid = 0;
+        for (const auto& [sid, sp] : conn_->world().spawns) {
+            if (!sp.is_npc && !sp.is_corpse && iequals(sp.name, pocket_porter_.post_zone_move_target)) {
+                target_sid = sid;
+                break;
+            }
+        }
+        if (target_sid != 0) {
+            if (combat_engine_) {
+                combat_engine_->set_follow_target(pocket_porter_.post_zone_move_target);
+                combat_engine_->set_movement_mode(combat::MovementMode::Follow);
+            }
+            if (nav_) nav_->go_to_spawn(target_sid, 8.0f);
+            else {
+                conn_->set_target(target_sid);
+                conn_->send_command("/follow");
+            }
+            conn_->show_chat(std::format("To Me: moving to {}.", pocket_porter_.post_zone_move_target), 15);
+            pocket_porter_ = {};
+            return;
+        }
+        if ((now_ms - pocket_porter_.phase_ms) >= 12000) {
+            conn_->show_chat(std::format("To Me: '{}' not found after zoning.", pocket_porter_.post_zone_move_target), 0xd);
+            pocket_porter_ = {};
+        }
+        return;
+    }
+
+    if (pocket_porter_.phase == PocketPorterState::Phase::StopSettle) {
+        if ((now_ms - pocket_porter_.phase_ms) < 350) return;
+        // Find personal "Summon Teleporter" (item ID 119999) or any "pocket porter" / "summon teleporter" clicky.
+        std::optional<net::ItemSlot> summon_slot;
+        std::string summon_name;
+        for (const auto& [key, item] : conn_->inventory().items()) {
+            const std::string low = lower_s(item.name);
+            if (item.id == 119999 ||
+                low.find("summon teleporter") != std::string::npos ||
+                low.find("pocket porter") != std::string::npos) {
+                summon_slot = net::ItemSlot::possessions(key.first, key.second);
+                summon_name = item.name;
+                break;
+            }
+        }
+        pocket_porter_.had_summon_item = summon_slot.has_value();
+        if (summon_slot) {
+            log::info("[porter] char={} clicking \"{}\" (slot {}/{})",
+                      conn_->character_name(), summon_name, summon_slot->slot, summon_slot->sub);
+            conn_->use_item(*summon_slot);
+        } else {
+            log::info("[porter] char={} no Summon Teleporter item in inventory; looking for nearby porter",
+                      conn_->character_name());
+        }
+        pocket_porter_.phase = PocketPorterState::Phase::WaitSpawn;
+        pocket_porter_.phase_ms = now_ms;
+        return;
+    }
+
+    auto find_personal_porter = [&](bool newly_spawned_only) -> std::uint32_t {
+        const game::Spawn* me = conn_->world().player();
+        if (!me) return 0;
+        std::uint32_t best_id = 0;
+        float best_dist = newly_spawned_only ? 20.0f : 18.0f;
+        for (const auto& [sid, sp] : conn_->world().spawns) {
+            if (!sp.is_npc || sp.is_corpse) continue;
+            if (newly_spawned_only && pocket_porter_.pre_existing_spawns.contains(sid)) continue;
+            const std::string low = lower_s(game::display_name(sp.name));
+            if (low.find("porter") == std::string::npos && low.find("teleport") == std::string::npos) continue;
+            const float dist = game::player_distance(&sp.position, &me->position, 1.0f);
+            if (dist < best_dist) {
+                best_dist = dist;
+                best_id = sid;
+            }
+        }
+        return best_id;
+    };
+
+    if (pocket_porter_.phase == PocketPorterState::Phase::WaitSpawn) {
+        const std::uint64_t elapsed = now_ms - pocket_porter_.phase_ms;
+        // Prefer a newly spawned personal porter within 20u; after 4.5s (or if no summon item) allow any porter within 18u.
+        std::uint32_t pid = find_personal_porter(true);
+        if (pid == 0 && (!pocket_porter_.had_summon_item || elapsed >= 4500)) {
+            pid = find_personal_porter(false);
+        }
+        if (pid != 0) {
+            pocket_porter_.porter_spawn_id = pid;
+            pocket_porter_.phase = PocketPorterState::Phase::WaitTargetSay;
+            pocket_porter_.phase_ms = now_ms;
+            conn_->set_target(pid);
+            return;
+        }
+        if (elapsed >= 9000) {
+            log::warn("[porter] char={} no personal porter spawned within 9s", conn_->character_name());
+            conn_->show_chat("Pocket Porter: failed (no porter spawned nearby).", 0xd);
+            pocket_porter_ = {};
+        }
+        return;
+    }
+
+    if (pocket_porter_.phase == PocketPorterState::Phase::WaitTargetSay) {
+        if ((now_ms - pocket_porter_.phase_ms) < 250) return;
+        if (conn_->world().target_id != pocket_porter_.porter_spawn_id) {
+            conn_->set_target(pocket_porter_.porter_spawn_id);
+            pocket_porter_.phase_ms = now_ms;
+            return;
+        }
+        ++pocket_porter_.say_attempts;
+        log::info("[porter] char={} targeted porter {} -> /say {} (attempt {})",
+                  conn_->character_name(), pocket_porter_.porter_spawn_id,
+                  pocket_porter_.dest_zone, pocket_porter_.say_attempts);
+        conn_->send_command("/say " + pocket_porter_.dest_zone);
+        pocket_porter_.phase = PocketPorterState::Phase::WaitZoneChange;
+        pocket_porter_.phase_ms = now_ms;
+        return;
+    }
+
+    if (pocket_porter_.phase == PocketPorterState::Phase::WaitZoneChange) {
+        if ((now_ms - pocket_porter_.phase_ms) >= 3500) {
+            if (pocket_porter_.say_attempts < 3) {
+                conn_->set_target(pocket_porter_.porter_spawn_id);
+                pocket_porter_.phase = PocketPorterState::Phase::WaitTargetSay;
+                pocket_porter_.phase_ms = now_ms;
+            } else {
+                log::warn("[porter] char={} did not zone to {} after 3 attempts",
+                          conn_->character_name(), pocket_porter_.dest_zone);
+                conn_->show_chat(std::format("Pocket Porter: did not zone to {} after 3 attempts.",
+                                             pocket_porter_.dest_zone), 0xd);
+                pocket_porter_ = {};
+            }
         }
     }
 }

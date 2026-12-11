@@ -54,8 +54,12 @@ local ACK_COLORS = {
 
 local assistInput = ""
 local followInput = ""
+local pullRadiusInput = ""
+local lastSyncedPullRadius = -1
 local lootFilterInput = ""
 local lootOnlyLoots = false
+local toMeTarget = "all"
+local toMeStopAtEntrance = true
 local syncedChar = ""
 local lastStatusFollow = ""
 local lastMsg = ""
@@ -137,6 +141,135 @@ local function checkboxCmd(label, val, action, tip)
   local v, changed = ui.Checkbox(label, val == true)
   if changed then runCmd(action, v and "1" or "0") end
   if tip and ui.IsItemHovered() then ui.SetTooltip(tip) end
+end
+
+local PULL_MODES = {
+  "None",
+  "FightToTarget",
+  "PullToCamp",
+}
+
+local function drawPullingTab(st, s)
+  ui.Spacing()
+  local pullActive = st.pullActive == true
+  local mode = st.pullMode or "None"
+  local phase = st.pullPhase or "Idle"
+  local curRadius = math.floor((st.pullRadius or 150) + 0.5)
+  if curRadius ~= lastSyncedPullRadius then
+    pullRadiusInput = tostring(curRadius)
+    lastSyncedPullRadius = curRadius
+  end
+
+  -- Pull Mode selector + ON/OFF toggle button
+  ui.Text("Pull Mode:")
+  ui.SameLine()
+  ui.SetNextItemWidth(160 * s)
+  if ui.BeginCombo("##pullMode", mode) then
+    for _, m in ipairs(PULL_MODES) do
+      if ui.Selectable(m, m == mode) then
+        runCmd("pull_mode", m)
+      end
+    end
+    ui.EndCombo()
+  end
+
+  ui.SameLine()
+  if pullActive then
+    ui.PushStyleColor(ui.Col.Button, C.good[1] * 0.70, C.good[2] * 0.70, C.good[3] * 0.70, 0.95)
+    ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1] * 0.85, C.good[2] * 0.85, C.good[3] * 0.85, 1.0)
+    if ui.Button("Pull Mode: ON##btnPullToggle", 130 * s, 26 * s) then
+      runCmd("pull", "off")
+    end
+    ui.PopStyleColor(2)
+  else
+    if ui.Button("Pull Mode: OFF##btnPullToggle", 130 * s, 26 * s) then
+      runCmd("pull", "on")
+    end
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Toggle pulling ON or OFF (/hcombat pull on|off)")
+  end
+
+  ui.SameLine()
+  colored(pullActive and C.good or C.muted, "Phase: " .. phase)
+  if st.pullStatus and st.pullStatus ~= "" then
+    colored(pullActive and C.text or C.gold, st.pullStatus)
+  end
+
+  ui.Separator()
+  ui.Spacing()
+
+  -- Fight To Target
+  colored(C.gold, "Fight To Target")
+  ui.TextWrapped("Target a mob (e.g. a named/boss), click Use My Target to lock it in, then turn Pull Mode ON. "
+    .. "You will navigate toward it, fighting anything that aggros along the way, and engage it on arrival.")
+  ui.Spacing()
+  if ui.Button("Use My Target##btnSetFightTo", 135 * s, 24 * s) then
+    runCmd("set_fight_to_target")
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Stage your current NPC target as the Fight To objective")
+  end
+  ui.SameLine()
+  if ui.Button("Fight To Now##btnFightToNow", 125 * s, 24 * s) then
+    runCmd("fight_to_target")
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Stage current target AND immediately turn Pull Mode ON (/hcombat fightto)")
+  end
+  if st.fightToTargetId and st.fightToTargetId ~= 0 then
+    ui.SameLine()
+    colored(C.good, string.format("Objective: %s (#%d)", st.fightToTargetName or "", st.fightToTargetId))
+  end
+
+  ui.Spacing()
+  ui.Separator()
+  ui.Spacing()
+
+  -- Pull to Camp
+  colored(C.gold, "Pull to Camp")
+  ui.TextWrapped("Set a camp (or turn Pull Mode ON in PullToCamp to auto-set camp here). "
+    .. "The puller finds mobs within the Pull Radius, tags them, and runs back to camp to fight them.")
+  ui.Spacing()
+
+  if st.hasCamp then
+    colored(C.good, string.format("Camp: Y=%.0f  X=%.0f  Z=%.0f", st.campY or 0, st.campX or 0, st.campZ or 0))
+  else
+    colored(C.muted, "Camp: <not set — starting Pull to Camp will set camp at your current location>")
+  end
+
+  if ui.SmallButton("Set Camp Here##btnSetCamp") then
+    runCmd("set_camp")
+  end
+  ui.SameLine()
+  if ui.SmallButton("Clear Camp##btnClearCamp") then
+    runCmd("clear_camp")
+  end
+  ui.SameLine()
+  if ui.Button("Pull to Camp Now##btnPullCamp", 145 * s, 24 * s) then
+    runCmd("pull_to_camp")
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Switch to PullToCamp and immediately turn Pull Mode ON (/hcombat pullcamp)")
+  end
+
+  ui.Spacing()
+  ui.Text("Pull Radius:")
+  ui.SameLine()
+  ui.SetNextItemWidth(90 * s)
+  local rEnter
+  pullRadiusInput, rEnter = ui.InputText("##pullRadius", pullRadiusInput, 16, ui.InputTextFlags.EnterReturnsTrue)
+  ui.SameLine()
+  if ui.SmallButton("Apply##btnPullRadius") or rEnter then
+    runCmd("pull_radius", pullRadiusInput)
+  end
+  for _, preset in ipairs({ 100, 150, 250, 400 }) do
+    ui.SameLine()
+    if ui.SmallButton(tostring(preset) .. "##pr" .. tostring(preset)) then
+      pullRadiusInput = tostring(preset)
+      runCmd("pull_radius", pullRadiusInput)
+    end
+  end
 end
 
 local function drawOverviewTab(st, s)
@@ -340,6 +473,68 @@ local function drawClientsTab(s, h)
   if ui.IsItemHovered() then
     ui.SetTooltip("When clicking a player tab, demote previously active client to Headless/Background without reconnecting")
   end
+
+  -- "To Me" bar: pull a selected character (or all 24) to Main Assist via personal Pocket Porter
+  ui.Spacing()
+  local sortedPeers = {}
+  for _, p in ipairs(peers) do
+    sortedPeers[#sortedPeers + 1] = p
+  end
+  table.sort(sortedPeers, function(a, b)
+    local na = string.lower((a.characterName and a.characterName ~= "") and a.characterName or (a.sessionId or ""))
+    local nb = string.lower((b.characterName and b.characterName ~= "") and b.characterName or (b.sessionId or ""))
+    return na < nb
+  end)
+  local toMePreview = string.format("All Connected (%d)", #sortedPeers)
+  if toMeTarget ~= "all" then
+    local found = false
+    for _, p in ipairs(sortedPeers) do
+      if p.sessionId == toMeTarget then
+        local nm = (p.characterName and p.characterName ~= "") and p.characterName or p.sessionId
+        local cls = (p.classShort and p.classShort ~= "") and (" (" .. p.classShort .. ")") or ""
+        local zn = (p.zoneShort and p.zoneShort ~= "") and (" [" .. p.zoneShort .. "]") or ""
+        toMePreview = nm .. cls .. zn
+        found = true
+        break
+      end
+    end
+    if not found then toMeTarget = "all" end
+  end
+  ui.SetNextItemWidth(220 * s)
+  if ui.BeginCombo("##toMeCharCombo", toMePreview) then
+    if ui.Selectable(string.format("All Connected (%d)##toMeAll", #sortedPeers), toMeTarget == "all") then
+      toMeTarget = "all"
+    end
+    for _, p in ipairs(sortedPeers) do
+      local nm = (p.characterName and p.characterName ~= "") and p.characterName or p.sessionId
+      local cls = (p.classShort and p.classShort ~= "") and (" (" .. p.classShort .. ")") or ""
+      local zn = (p.zoneShort and p.zoneShort ~= "") and (" [" .. p.zoneShort .. "]") or ""
+      local optLabel = nm .. cls .. zn .. "##toMe_" .. tostring(p.sessionId)
+      if ui.Selectable(optLabel, toMeTarget == p.sessionId) then
+        toMeTarget = p.sessionId
+      end
+    end
+    ui.EndCombo()
+  end
+  ui.SameLine()
+  ui.PushStyleColor(ui.Col.Button, C.good[1], C.good[2], C.good[3], 0.45)
+  ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1], C.good[2], C.good[3], 0.65)
+  if ui.Button("To Me##btnToMe") then
+    runCommander("to_me", toMeTarget, toMeStopAtEntrance and "1" or "0")
+  end
+  ui.PopStyleColor(2)
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Bring selected character (or all connected) to Main Assist.\nIf in another zone, they summon their personal Pocket Porter and port over.")
+  end
+  ui.SameLine()
+  local stopVal, stopCh = ui.Checkbox("Stop at zone entrance##cbToMeStop", toMeStopAtEntrance)
+  if stopCh then toMeStopAtEntrance = stopVal end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Checked: stop safely at zone entrance after porting (avoids trains).\nUnchecked: move straight to Main Assist after zoning (or immediately if in same zone).")
+  end
+  ui.SameLine()
+  colored(toMeStopAtEntrance and C.gold or C.good,
+    toMeStopAtEntrance and "(Safe: stops at entrance)" or "(Moves to character)")
 
   ui.Spacing()
   ui.Text("Groups:")
@@ -843,6 +1038,10 @@ local function drawWindow(x, y, w, h, s)
     end
     if ui.BeginTabItem("Overview & Rules") then
       drawOverviewTab(st, s)
+      ui.EndTabItem()
+    end
+    if ui.BeginTabItem("Pulling") then
+      drawPullingTab(st, s)
       ui.EndTabItem()
     end
     if ui.BeginTabItem("Spell Loadout") then
