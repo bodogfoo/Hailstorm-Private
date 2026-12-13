@@ -59,13 +59,51 @@ local function state(slot)
   return c
 end
 
+-- Floating popup alerts for incoming /tell and /ooc messages.
+local chatAlerts = {}
+local chatAlertRecent = {}
+
+local function stripStml(raw)
+  if type(raw) ~= "string" then return "" end
+  local s = raw:gsub("<[^>]+>", "")
+  s = s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&amp;", "&"):gsub("&quot;", "\"")
+  return s:match("^%s*(.-)%s*$") or ""
+end
+
+local function checkChatAlert(raw)
+  local plain = stripStml(raw)
+  if plain == "" then return end
+  local low = string.lower(plain)
+  local kind = nil
+  if low:find(" tells you,", 1, true) or low:find(" told you,", 1, true) then
+    kind = "TELL"
+  elseif low:find(" says out of character,", 1, true) or low:find(" out of character,", 1, true) then
+    kind = "OOC"
+  end
+  if not kind then return end
+  local now = ui.GetTime()
+  if chatAlertRecent[plain] and (now - chatAlertRecent[plain]) < 2.5 then return end
+  chatAlertRecent[plain] = now
+  chatAlerts[#chatAlerts + 1] = { kind = kind, text = plain, time = now }
+  while #chatAlerts > 6 do
+    table.remove(chatAlerts, 1)
+  end
+end
+
 local function update(slot, c)
   -- (players' names as links: a click opens a tell; with Timestamps each line's time first; only the lines that
   -- came since the last look, unless the window's lines changed otherwise)
   local version, lines, reset, count = API.chat.Text(slot, c.version, true, ui.GetSetting("chat.timestamps") == "1", true)
   if version == c.version or not lines then return end
   c.version = version
-  if reset then stml.UpdateLines(c, lines, C.chatText) else stml.AppendLines(c, lines, count, C.chatText) end
+  if reset then
+    stml.UpdateLines(c, lines, C.chatText)
+  else
+    stml.AppendLines(c, lines, count, C.chatText)
+    for _, raw in ipairs(lines) do
+      checkChatAlert(raw)
+    end
+  end
   c.lastLine = ui.GetTime()
 end
 
@@ -288,3 +326,46 @@ for slot = 1, 32 do
     hud.Window(window, title, c.winOpts, c.body)
   end)
 end
+
+-- Floating popup box whenever a /tell or /ooc message arrives.
+ui.window("Tell / OOC Alert", function()
+  if not (API.session.UiReady or API.session.InGame)() then return end
+  if #chatAlerts == 0 then return end
+  local s = hud.Scale()
+  local vw = ui.GetViewportWidth and ui.GetViewportWidth() or 1280
+  local boxW = 460 * s
+  ui.SetNextWindowPos(math.max(12 * s, (vw - boxW) * 0.5), 72 * s, ui.Cond.FirstUseEver)
+  ui.SetNextWindowSize(boxW, 0, ui.Cond.Always)
+  local flags = ui.WindowFlags.AlwaysAutoResize | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoNav
+  ui.PushStyleColor(ui.Col.WindowBg, 0.08, 0.09, 0.14, 0.94)
+  ui.PushStyleColor(ui.Col.Border, C.accent[1], C.accent[2], C.accent[3], 0.95)
+  if ui.Begin(string.format("Messages (%d)###TellOocAlert", #chatAlerts), flags) then
+    if ui.SmallButton("Clear All##clearChatAlerts") then
+      chatAlerts = {}
+    end
+    ui.Separator()
+    local removeIdx = nil
+    for i, a in ipairs(chatAlerts) do
+      ui.PushID("chatalert_" .. tostring(i))
+      if ui.SmallButton("X") then
+        removeIdx = i
+      end
+      ui.SameLine()
+      if a.kind == "TELL" then
+        ui.TextColored(0.95, 0.45, 0.95, 1.0, "[TELL]")
+      else
+        ui.TextColored(0.35, 0.92, 0.52, 1.0, "[OOC]")
+      end
+      ui.SameLine()
+      ui.PushTextWrapPos(boxW - 16 * s)
+      ui.TextUnformatted(a.text)
+      ui.PopTextWrapPos()
+      ui.PopID()
+    end
+    if removeIdx then
+      table.remove(chatAlerts, removeIdx)
+    end
+  end
+  ui.End()
+  ui.PopStyleColor(2)
+end)
