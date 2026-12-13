@@ -1040,7 +1040,9 @@ void ClientApp::update_player(float dt) {
                 if (teleported) {
                     log::info("[stuck] char={} teleported to safe spot ({:.1f}, {:.1f}, {:.1f})",
                               conn_->character_name(), feet_.x, feet_.y, feet_.z);
+                    stuck_gate_tries_ = 0;
                 }
+                if (player_moved) stuck_gate_tries_ = 0;
                 stuck_gate_hold_until_ = -1.0;
                 stuck_since_ = -1.0;
                 qrg_in_water_since_ = -1.0;
@@ -1056,8 +1058,9 @@ void ClientApp::update_player(float dt) {
                 mk.jump = false;
                 movement_.set_autorun(0);
             }
-        } else if (!player_moved && !conn_->player_status().dead && !conn_->stunned() &&
-                   !conn_->spell_state().casting.casting()) {
+        } else if (!player_moved && !conn_->player_status().dead && !conn_->stunned()) {
+            // Note: casting no longer blocks stuck detection (bards are always singing, buffers always casting);
+            // the cast is interrupted right before the evac item is clicked.
             const bool trying_to_move =
                 (follow_move_ || nav_active_move || water_escape_state_ != WaterEscapeState::Idle);
             if (trying_to_move) {
@@ -1091,27 +1094,43 @@ void ClientApp::update_player(float dt) {
                 nav_stuck_reason_.clear();
             }
             if ((water_trapped || nav_trapped) && nav_now >= stuck_gate_cooldown_until_) {
-                auto is_noobie_v1 = [](const std::string& name) {
-                    std::string low = name;
-                    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    return low == "noobie item v1";
-                };
-                std::optional<net::ItemSlot> v1_slot;
-                for (const auto& [key, item] : conn_->inventory().items()) {
-                    if (key.first != net::kInvPossessions) continue;
-                    if (is_noobie_v1(item.name)) {
-                        v1_slot = net::ItemSlot::possessions(key.second);
-                        break;
-                    }
-                    for (const auto& b : item.contents) {
-                        if (is_noobie_v1(b.item.name)) {
-                            v1_slot = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
-                            break;
+                auto find_named = [&](std::string_view want) -> std::optional<net::ItemSlot> {
+                    auto match = [&](const std::string& name) {
+                        std::string low = name;
+                        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        return low == want;
+                    };
+                    for (const auto& [key, item] : conn_->inventory().items()) {
+                        if (key.first != net::kInvPossessions) continue;
+                        if (match(item.name)) return net::ItemSlot::possessions(key.second);
+                        for (const auto& b : item.contents) {
+                            if (match(b.item.name))
+                                return net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
                         }
                     }
-                    if (v1_slot) break;
+                    return std::nullopt;
+                };
+                const auto v1 = find_named("noobie item v1");
+                const auto v2 = find_named("noobie item v2");
+                // Prefer v1; use v2 if v1 is missing, or alternate to v2 when the last v1 click did not
+                // teleport us (v1 still on its recast timer).
+                std::optional<net::ItemSlot> v1_slot;
+                std::string evac_name;
+                if (v1 && (!v2 || stuck_gate_tries_ % 2 == 0)) {
+                    v1_slot = v1;
+                    evac_name = "Noobie Item v1";
+                } else if (v2) {
+                    v1_slot = v2;
+                    evac_name = "Noobie Item v2";
+                }
+                if (!v1_slot && (stuck_no_item_logged_at_ < 0.0 || nav_now - stuck_no_item_logged_at_ >= 30.0)) {
+                    stuck_no_item_logged_at_ = nav_now;
+                    log::warn("[stuck] char={} is stuck but has no Noobie Item v1 or v2 to evacuate with",
+                              conn_->character_name());
                 }
                 if (v1_slot) {
+                    if (conn_->spell_state().casting.casting()) conn_->stop_cast();
+                    ++stuck_gate_tries_;
                     if (nav_ && nav_->has_goal()) nav_->stop("");
                     mk.forward = false;
                     mk.back = false;
@@ -1128,10 +1147,11 @@ void ClientApp::update_player(float dt) {
                     water_escape_state_ = WaterEscapeState::Idle;
                     water_escape_since_ = -1.0;
                     water_escape_attempt_ = 0;
-                    log::info("[stuck] char={} {} at ({:.1f}, {:.1f}, {:.1f}) in {} -> clicking \"Noobie Item v1\" (slot {}/{})",
+                    log::info("[stuck] char={} {} at ({:.1f}, {:.1f}, {:.1f}) in {} -> clicking \"{}\" (slot {}/{}, try {})",
                               conn_->character_name(), water_trapped ? "in water" : "stuck",
-                              feet_.x, feet_.y, feet_.z, zname.empty() ? "?" : zname, v1_slot->slot, v1_slot->sub);
-                    conn_->show_chat("Stuck with no manual intervention — casting Noobie Item v1 to evacuate to Surefall Glade...", 15);
+                              feet_.x, feet_.y, feet_.z, zname.empty() ? "?" : zname, evac_name,
+                              v1_slot->slot, v1_slot->sub, stuck_gate_tries_);
+                    conn_->show_chat("Stuck with no manual intervention — clicking " + evac_name + " to evacuate...", 15);
                     conn_->use_item(*v1_slot);
                 }
             }

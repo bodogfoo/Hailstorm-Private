@@ -3824,13 +3824,13 @@ void ClientApp::start_shop_routine() {
     shop_ = {};
     shop_.step_ms = now_ms;
     shop_.started_ms = now_ms;
-    if (!iequals(conn_->world().zone_short_name, "qrg")) {
+    if (!iequals(conn_->world().zone_short_name, "nexus")) {
         shop_.phase = ShopRoutineState::Phase::WaitZoneQrg;
-        start_pocket_porter("qrg", {}, true);
-        conn_->show_chat("Sell Gems & Shop: porting to Surefall Glade (qrg)...", 15);
+        start_pocket_porter("nexus", {}, true);
+        conn_->show_chat("Sell Gems & Shop: porting to The Nexus (nexus)...", 15);
     } else {
         shop_.phase = ShopRoutineState::Phase::WalkToVendor;
-        conn_->show_chat("Sell Gems & Shop: heading to Noobie Merchant...", 15);
+        conn_->show_chat("Sell Gems & Shop: heading to merchant in The Nexus...", 15);
     }
 }
 
@@ -3847,7 +3847,7 @@ void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
     }
 
     if (shop_.phase == ShopRoutineState::Phase::WaitZoneQrg) {
-        if (screen_ == Screen::InGame && player_ready_ && iequals(conn_->world().zone_short_name, "qrg") &&
+        if (screen_ == Screen::InGame && player_ready_ && iequals(conn_->world().zone_short_name, "nexus") &&
             pocket_porter_.phase == PocketPorterState::Phase::Idle) {
             shop_.phase = ShopRoutineState::Phase::WalkToVendor;
             shop_.step_ms = now_ms;

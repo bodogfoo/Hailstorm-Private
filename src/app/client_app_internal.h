@@ -1671,6 +1671,8 @@ private:
     double qrg_in_water_since_ = -1.0;
     double stuck_gate_hold_until_ = -1.0;
     double stuck_gate_cooldown_until_ = -1.0;
+    int stuck_gate_tries_ = 0;                 // consecutive evac clicks that did not teleport (alternates v1/v2)
+    double stuck_no_item_logged_at_ = -1.0;
     std::string nav_stuck_reason_;
     float last_speed_run_ = 0.0f;                 // the last frame's SpeedRun (+0x7c, /follow's bands)
     bool follow_move_ = false, follow_run_ = false; // the last follow step (for the log)
