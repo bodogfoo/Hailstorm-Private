@@ -3979,10 +3979,14 @@ void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
         }
         if (m->pending != 0 || (now_ms - shop_.step_ms) < 250) return;
 
+        auto is_sellable_gem_or_chest = [](const net::Item& it) -> bool {
+            if (it.no_trade() || it.is_bag() || !it.contents.empty()) return false;
+            return epic::is_gem_or_diamond(it) || epic::is_lootable_chest(it);
+        };
         for (const auto& [key, item] : conn_->inventory().items()) {
             if (key.first != net::kInvPossessions) continue;
             if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
-            if (epic::is_gem_or_diamond(item) && !item.no_trade()) {
+            if (is_sellable_gem_or_chest(item)) {
                 const std::uint32_t qty = item.stackable() ? item.stack_count : 1;
                 conn_->merchant_sell(net::ItemSlot::possessions(key.second), qty);
                 ++shop_.gems_sold;
@@ -3990,7 +3994,7 @@ void ClientApp::tick_shop_routine(std::uint64_t now_ms) {
                 return;
             }
             for (const auto& b : item.contents) {
-                if (!epic::is_gem_or_diamond(b.item) || b.item.no_trade()) continue;
+                if (!is_sellable_gem_or_chest(b.item)) continue;
                 const std::uint32_t qty = b.item.stackable() ? b.item.stack_count : 1;
                 conn_->merchant_sell(net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index)), qty);
                 ++shop_.gems_sold;

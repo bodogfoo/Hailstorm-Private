@@ -557,7 +557,7 @@ local function drawClientsTab(s, h)
   end
   ui.PopStyleColor(2)
   if ui.IsItemHovered() then
-    ui.SetTooltip("Port to The Nexus (nexus), sell all gems, buy Noobie Item v2 / Bridle if needed, then run Gear Audit.")
+    ui.SetTooltip("Port to The Nexus (nexus), sell all gems & chests, buy Noobie Item v2 / Bridle if needed, then run Gear Audit.")
   end
   ui.SameLine()
   if ui.Button("Gear Audit##btnGearAudit") then
