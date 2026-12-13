@@ -9,8 +9,8 @@ local C = T.color
 
 local WINDOW = "CombatWnd"
 local WINDOW_OPTS = {
-  size = function() return 860, 560 end,
-  resizable = { 640, 440 },
+  size = function() return 780, 470 end,
+  resizable = { 600, 380 },
 }
 
 local MOVEMENT_MODES = {
@@ -475,22 +475,6 @@ local function drawClientsTab(s, h)
     groupInitialized = true
   end
 
-  -- Compact Header + Auto-Headless + Hide Offline
-  colored(C.heading or C.accent, "Clients")
-  ui.SameLine()
-  colored(C.muted, string.format("(%d online / %d total)", onlineCount, #peers))
-  ui.SameLine()
-  colored(cst.busConnected and C.good or C.gold, cst.busConnected and " [Bus]" or " [Local]")
-  ui.SameLine()
-  local ah, ahCh = ui.Checkbox("Auto-Headless##cmdAutoHeadless", cst.autoHeadlessOthers == true)
-  if ahCh then runCommander("set_auto_headless", "", ah and "1" or "0") end
-  if ui.IsItemHovered() then
-    ui.SetTooltip("Demote previously active client to Headless when switching tabs (no reconnect)")
-  end
-  ui.SameLine()
-  local ho, hoCh = ui.Checkbox("Online Only##cmdHideOffline", hideOfflinePeers)
-  if hoCh then hideOfflinePeers = ho end
-
   -- Compact Command Row: To Me + Sell Gems & Shop + Gear Audit
   local sortedPeers = {}
   for _, p in ipairs(peers) do
@@ -517,7 +501,7 @@ local function drawClientsTab(s, h)
     end
     if not found then toMeTarget = "all" end
   end
-  ui.SetNextItemWidth(170 * s)
+  ui.SetNextItemWidth(155 * s)
   if ui.BeginCombo("##toMeCharCombo", toMePreview) then
     if ui.Selectable(string.format("All Online (%d)##toMeAll", #sortedPeers), toMeTarget == "all") then
       toMeTarget = "all"
@@ -567,11 +551,9 @@ local function drawClientsTab(s, h)
     ui.SetTooltip("Equip better armor (destroy lesser), equip better weapons (keep old in bag), and equip Noobie Item v2.")
   end
 
-  -- Group Filter Bar (Group 1..4 first, All last)
-  ui.Text("Groups:")
-  ui.SameLine()
+  -- Single Compact Row: Group Filter Buttons + Online Count + Auto-Headless + Online Only
   local groupTabs = {
-    { 1, "Group 1" }, { 2, "Group 2" }, { 3, "Group 3" }, { 4, "Group 4" }, { 0, "All" },
+    { 1, "G1" }, { 2, "G2" }, { 3, "G3" }, { 4, "G4" }, { 0, "All" },
   }
   for i, g in ipairs(groupTabs) do
     if i > 1 then ui.SameLine() end
@@ -585,13 +567,24 @@ local function drawClientsTab(s, h)
     end
     if active then ui.PopStyleColor(2) end
   end
+  ui.SameLine()
+  colored(cst.busConnected and C.good or C.gold, string.format(" %d/%d", onlineCount, #peers))
+  ui.SameLine()
+  local ah, ahCh = ui.Checkbox("Auto-BG##cmdAutoHeadless", cst.autoHeadlessOthers == true)
+  if ahCh then runCommander("set_auto_headless", "", ah and "1" or "0") end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Auto-Headless Others: demote previously active client to Headless when switching tabs")
+  end
+  ui.SameLine()
+  local ho, hoCh = ui.Checkbox("Online##cmdHideOffline", hideOfflinePeers)
+  if hoCh then hideOfflinePeers = ho end
 
-  -- Compact 3-per-row Clickable Character Pills for the Selected Group
+  -- Compact 4-per-row Clickable Character Pills for the Selected Group
   local shownIdx = 0
   for idx, p in ipairs(sortedPeers) do
     if selectedGroup == 0 or peerGroup(p) == selectedGroup then
       shownIdx = shownIdx + 1
-      if shownIdx > 1 and ((shownIdx - 1) % 3 ~= 0) then ui.SameLine() end
+      if shownIdx > 1 and ((shownIdx - 1) % 4 ~= 0) then ui.SameLine() end
       ui.PushID("ptab_" .. tostring(idx))
       local assistColor, assistText, assistTip = assistIndicator(p)
       colored(assistColor, "●")
@@ -620,9 +613,8 @@ local function drawClientsTab(s, h)
   end
 
   -- Compact Connected Clients Roster Table
-  ui.Spacing()
   local tflags = ui.TableFlags.RowBg | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp | ui.TableFlags.BordersInnerV
-  local rosterH = math.max(120, math.min(200, (h or 560) * 0.34))
+  local rosterH = math.max(105, math.min(165, (h or 470) * 0.34))
   if ui.BeginTable("##commanderPeers", 9, tflags, 0, rosterH) then
     ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthStretch, 1.0)
     ui.TableSetupColumn("Class", ui.TableColumnFlags.WidthFixed, 44 * s)
@@ -1020,28 +1012,24 @@ local function drawWindow(x, y, w, h, s)
     st.zoneShort ~= "" and st.zoneShort or "Offline",
     st.role ~= "" and st.role or "Default"))
 
-  -- Target & Safety Status Strip
+  -- Compact Target + Status Strip on a single line
   local targetLine = st.targetId and st.targetId ~= 0
-    and string.format("Target: %s (#%d, %d%% HP, %.1f dist)",
-      st.targetName or "", st.targetId, st.targetHpPct or 0, st.targetDistance or 0)
+    and string.format("Target: %s (%d%%, %.0fu)", st.targetName or "", st.targetHpPct or 0, st.targetDistance or 0)
     or "Target: <none>"
   local assistLine = (st.assistTargetName and st.assistTargetName ~= "")
-    and ("  |  Assist: " .. st.assistTargetName)
-    or ""
-  local flagsLine = (st.autoAttackActive and "  |  AutoAttack ON" or "")
-    .. (st.dryRun and "  |  DRY-RUN" or "")
-    .. (st.manualOverrideActive and string.format("  |  MANUAL OVERRIDE (%.1fs)", (st.manualOverrideRemainingMs or 0) / 1000.0) or "")
-  colored(C.text, targetLine .. assistLine .. flagsLine)
-
+    and (" | Assist: " .. st.assistTargetName) or ""
+  local statusSuffix = ""
+  local statusColor = C.text
   if estop then
-    colored(C.danger, "EMERGENCY STOP ACTIVE: All combat & movement halted until Reset E-Stop.")
+    statusSuffix = " | E-STOP ACTIVE"
+    statusColor = C.danger
   elseif st.state == "Idle" and st.idleReason and st.idleReason ~= "" then
-    colored(C.gold, "Idle Reason: " .. st.idleReason)
+    statusSuffix = " | " .. st.idleReason
+    statusColor = C.gold
   elseif st.transitionReason and st.transitionReason ~= "" then
-    colored(C.muted, "Transition: " .. st.transitionReason ..
-      (st.lastCast ~= "" and ("  |  Last Cast: " .. st.lastCast) or "") ..
-      (st.lastMovementDecision ~= "" and ("  |  Move: " .. st.lastMovementDecision) or ""))
+    statusSuffix = " | " .. st.transitionReason
   end
+  colored(statusColor, targetLine .. assistLine .. statusSuffix)
 
   if lastMsg ~= "" then
     colored(lastOk and C.good or C.danger, lastMsg)
@@ -1130,7 +1118,7 @@ ui.window("Stuck Toons Alert", function()
   local flags = ui.WindowFlags.AlwaysAutoResize | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoNav
   ui.PushStyleColor(ui.Col.WindowBg, 0.14, 0.05, 0.05, 0.92)
   ui.PushStyleColor(ui.Col.Border, C.danger[1], C.danger[2], C.danger[3], 0.95)
-  if ui.Begin(string.format("Stuck Toons (%d)###StuckToonsAlert", #stuck), flags) then
+  if ui.Begin(string.format("Stuck Toons (%d)###StuckToonsAlert", #stuck), nil, flags) then
     for i, p in ipairs(stuck) do
       local nm = (p.characterName and p.characterName ~= "") and p.characterName or p.sessionId
       local cls = (p.classShort and p.classShort ~= "") and (" (" .. p.classShort .. ")") or ""

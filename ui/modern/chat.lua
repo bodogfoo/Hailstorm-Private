@@ -62,6 +62,7 @@ end
 -- Floating popup alerts for incoming /tell and /ooc messages.
 local chatAlerts = {}
 local chatAlertRecent = {}
+local chatAlertReadyAt = 0
 
 local function stripStml(raw)
   if type(raw) ~= "string" then return "" end
@@ -77,7 +78,8 @@ local function checkChatAlert(raw)
   local kind = nil
   if low:find(" tells you,", 1, true) or low:find(" told you,", 1, true) then
     kind = "TELL"
-  elseif low:find(" says out of character,", 1, true) or low:find(" out of character,", 1, true) then
+  elseif low:find(" says out of character,", 1, true) or low:find(" say out of character,", 1, true)
+      or low:find(" out of character,", 1, true) then
     kind = "OOC"
   end
   if not kind then return end
@@ -95,16 +97,27 @@ local function update(slot, c)
   -- came since the last look, unless the window's lines changed otherwise)
   local version, lines, reset, count = API.chat.Text(slot, c.version, true, ui.GetSetting("chat.timestamps") == "1", true)
   if version == c.version or not lines then return end
+  local now = ui.GetTime()
+  if chatAlertReadyAt == 0 then chatAlertReadyAt = now + 3.0 end
+  local wasFirst = (c.version == -1)
   c.version = version
   if reset then
     stml.UpdateLines(c, lines, C.chatText)
+    -- New tell windows open with version=-1 & reset=true after login; still alert on their lines once settled.
+    if now >= chatAlertReadyAt then
+      for i = math.max(1, #lines - 4), #lines do
+        checkChatAlert(lines[i])
+      end
+    end
   else
     stml.AppendLines(c, lines, count, C.chatText)
-    for _, raw in ipairs(lines) do
-      checkChatAlert(raw)
+    if not wasFirst or now >= chatAlertReadyAt then
+      for _, raw in ipairs(lines) do
+        checkChatAlert(raw)
+      end
     end
   end
-  c.lastLine = ui.GetTime()
+  c.lastLine = now
 end
 
 local function chatContext(slot)
@@ -339,7 +352,7 @@ ui.window("Tell / OOC Alert", function()
   local flags = ui.WindowFlags.AlwaysAutoResize | ui.WindowFlags.NoFocusOnAppearing | ui.WindowFlags.NoNav
   ui.PushStyleColor(ui.Col.WindowBg, 0.08, 0.09, 0.14, 0.94)
   ui.PushStyleColor(ui.Col.Border, C.accent[1], C.accent[2], C.accent[3], 0.95)
-  if ui.Begin(string.format("Messages (%d)###TellOocAlert", #chatAlerts), flags) then
+  if ui.Begin(string.format("Messages (%d)###TellOocAlert", #chatAlerts), nil, flags) then
     if ui.SmallButton("Clear All##clearChatAlerts") then
       chatAlerts = {}
     end
@@ -357,9 +370,7 @@ ui.window("Tell / OOC Alert", function()
         ui.TextColored(0.35, 0.92, 0.52, 1.0, "[OOC]")
       end
       ui.SameLine()
-      ui.PushTextWrapPos(boxW - 16 * s)
-      ui.TextUnformatted(a.text)
-      ui.PopTextWrapPos()
+      ui.TextWrapped(a.text)
       ui.PopID()
     end
     if removeIdx then
