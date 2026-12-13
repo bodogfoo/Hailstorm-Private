@@ -758,6 +758,9 @@ void ClientApp::update_player(float dt) {
             if (nav_ && nav_->status().active) nav_->stop(""); // a /follow replaces a /nav walk
             if (it == conn_->world().spawns.end()) {
                 conn_->stop_follow(false);
+                follow_move_ = false;
+                follow_run_ = false;
+                follow_detour_ = false;
             } else if (stand == net::kStandStanding || stand == net::kStandCrouching) {
                 const game::Spawn& t = it->second;
                 glm::vec3 me = game::world_to_server(feet_ + glm::vec3(0, 0, floor_offset_));
@@ -834,8 +837,11 @@ void ClientApp::update_player(float dt) {
                     if (step.move && conn_->running() != step.run) conn_->set_running(step.run);
                 }
             }
-        } else if (nav_) {
-            nav_->end_follow();
+        } else {
+            follow_move_ = false;
+            follow_run_ = false;
+            follow_detour_ = false;
+            if (nav_) nav_->end_follow();
         }
         // Navigation (app/navigator.h): /nav and /moveto steer as /follow does, by the heading and the movement keys,
         // so the walk keeps the movement rules. The player's own turn, move or strafe keys end it, as they end /follow.
@@ -1058,11 +1064,12 @@ void ClientApp::update_player(float dt) {
                 mk.jump = false;
                 movement_.set_autorun(0);
             }
-        } else if (!player_moved && !conn_->player_status().dead && !conn_->stunned()) {
+        } else if (!player_moved && !conn_->player_status().dead && !conn_->stunned() && !conn_->in_combat()) {
             // Note: casting no longer blocks stuck detection (bards are always singing, buffers always casting);
             // the cast is interrupted right before the evac item is clicked.
+            const bool active_follow = (follow_move_ && conn_->follow_target() != 0);
             const bool trying_to_move =
-                (follow_move_ || nav_active_move || water_escape_state_ != WaterEscapeState::Idle);
+                (active_follow || nav_active_move || water_escape_state_ != WaterEscapeState::Idle);
             if (trying_to_move) {
                 if (stuck_since_ < 0.0 || glm::length(glm::vec2(feet_ - stuck_anchor_)) >= 3.0f) {
                     stuck_anchor_ = feet_;
