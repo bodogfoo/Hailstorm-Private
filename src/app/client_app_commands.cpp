@@ -3094,8 +3094,21 @@ void ClientApp::on_too_far_to_loot() {
     last_loot_retry_nav_ms_ = now_ms;
     if (nav_) {
         const auto& world = conn_->world();
+        const game::Spawn* me = world.player();
         if (auto cit = world.spawns.find(cid); cit != world.spawns.end()) {
-            nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+            glm::vec3 dest = cit->second.position;
+            if (me) {
+                const float horiz = glm::length(glm::vec2(dest - me->position));
+                const float dz = std::abs(dest.z - me->position.z);
+                // If standing directly on top of a prop/sundial/pedestal above the corpse, step 12u
+                // sideways off it so gravity drops us down to the corpse's Z level.
+                if (horiz < 10.0f && dz > 6.0f) {
+                    const float angle = static_cast<float>(now_ms % 628) * 0.01f;
+                    dest.x += std::cos(angle) * 12.0f;
+                    dest.y += std::sin(angle) * 12.0f;
+                }
+            }
+            nav_->go_to_point(dest, 2.0f, cit->second.name, /*straight=*/true);
         } else {
             nav_->go_to_spawn(cid, 2.0f);
         }
@@ -3173,7 +3186,15 @@ bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
     epic_walking_corpse_id_ = pending_loot_retry_corpse_id_;
     if (nav_ && !nav_->has_goal() && (now_ms - last_loot_retry_nav_ms_) >= 500) {
         last_loot_retry_nav_ms_ = now_ms;
-        nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
+        glm::vec3 dest = it->second.position;
+        const float horiz = glm::length(glm::vec2(dest - me->position));
+        const float dz = std::abs(dest.z - me->position.z);
+        if (horiz < 10.0f && dz > 6.0f) {
+            const float angle = static_cast<float>(now_ms % 628) * 0.01f;
+            dest.x += std::cos(angle) * 12.0f;
+            dest.y += std::sin(angle) * 12.0f;
+        }
+        nav_->go_to_point(dest, 2.0f, it->second.name, /*straight=*/true);
     }
     return true;
 }

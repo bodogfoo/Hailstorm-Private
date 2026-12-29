@@ -697,7 +697,7 @@ void Navigator::log_stuck(const Frame& f) const {
 }
 
 bool Navigator::open_door_ahead(const Frame& f) {
-    if (!options_.open_doors || !env_.doors || !env_.use_door || f.now - door_clicked_at_ < kDoorRetrySeconds) return false;
+    if (goal_.straight || !options_.open_doors || !env_.doors || !env_.use_door || f.now - door_clicked_at_ < kDoorRetrySeconds) return false;
     if (follower_.next() >= follower_.points().size()) return false;
     glm::vec3 to = follower_.points()[follower_.next()] - f.feet;
     glm::vec2 dir = glm::length(glm::vec2(to)) > 0.01f ? glm::normalize(glm::vec2(to)) : glm::vec2(0.0f);
@@ -785,7 +785,7 @@ bool Navigator::open_door_ahead(const Frame& f) {
 }
 
 void Navigator::open_door_early(const Frame& f) {
-    if (!options_.open_doors || !env_.door_in_way || !env_.door || !env_.use_door || !env_.door_reachable) return;
+    if (goal_.straight || !options_.open_doors || !env_.door_in_way || !env_.door || !env_.use_door || !env_.door_reachable) return;
     if (early_door_)
         if (const game::Door* d = env_.door(early_door_->id); d && d->state != game::kSwitchClosed) {
             early_door_->moved = true;

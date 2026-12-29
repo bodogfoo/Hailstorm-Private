@@ -272,6 +272,8 @@ void ClientApp::begin_zone_settle() {
     zone_settle_.begin(std::chrono::duration<double>(now - start_time_).count());
     settle_frame_ = {};
     if (actor_renderer_) actor_renderer_->set_build_budget_ms(kSettleBuildBudgetMs);
+    // Automatically hide looted corpses on every client so targeting stays clean.
+    if (conn_) conn_->send_command("/hidecorpses looted");
     loading_view_.detail = zone_settle_.detail();
     loading_view_.progress = 0.5f;
 }
