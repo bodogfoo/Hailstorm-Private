@@ -286,14 +286,19 @@ void EpicDefinitionCatalog::load_builtin_defaults() {
             s_book.name = "Epic 1.5 Book & Turn-In (South Ro)";
             s_book.prerequisites = {"pages_1_10"};
             s_book.required_zones = {"sro"};
-            EpicItemRequirement book_req = make_req(0, "Epic 1.5 Book", 1, false, true, "sro", "Tarantula");
+            // EZ Server Epic 1.5 Book: item ID 99700 ("Incomplete Weapon Book 1.5"), drops from Terrorantula in South Ro.
+            EpicItemRequirement book_req =
+                make_req(99700, "Incomplete Weapon Book 1.5", 1, false, true, "sro", "Terrorantula");
             book_req.alternative_item_names = {
+                "Epic 1.5 Book",
                 "Weapon Book 1.5",
+                "Complete Weapon Book 1.5",
                 "Epic Book 1.5",
                 "1.5 Epic Book",
                 "Book of Epic 1.5",
                 c.item15_req,
             };
+            book_req.useful_for_others = true;
             s_book.required_items.push_back(std::move(book_req));
             s_book.is_completion_stage = true;
             s_book.completion_reward_names = {c.comp15_name};
