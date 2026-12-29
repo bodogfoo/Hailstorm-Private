@@ -3093,10 +3093,11 @@ void ClientApp::on_too_far_to_loot() {
     epic_walking_corpse_id_ = cid;
     last_loot_retry_nav_ms_ = now_ms;
     if (nav_) {
-        const std::string err = nav_->go_to_spawn(cid, 2.0f);
-        if (!err.empty()) {
-            log::warn("[loot_retry] char={} go_to_spawn({}) failed: {}",
-                      conn_->character_name(), cid, err);
+        const auto& world = conn_->world();
+        if (auto cit = world.spawns.find(cid); cit != world.spawns.end()) {
+            nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+        } else {
+            nav_->go_to_spawn(cid, 2.0f);
         }
     }
 }
@@ -3157,9 +3158,7 @@ bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
     }
 
     const float dist = game::player_distance(&it->second.position, &me->position, 1.2f);
-    const float max_reach = it->second.heights.avatar_height * 1.6f + 12.0f;
-    const bool arrived_at_corpse = nav_ && !nav_->has_goal() && (now_ms - last_loot_retry_nav_ms_) >= 300;
-    if (dist <= 8.0f || (arrived_at_corpse && dist <= max_reach)) {
+    if (dist <= 8.0f) {
         const std::uint32_t cid = pending_loot_retry_corpse_id_;
         pending_loot_retry_corpse_id_ = 0;
         epic_walking_corpse_id_ = 0;
@@ -3174,12 +3173,7 @@ bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
     epic_walking_corpse_id_ = pending_loot_retry_corpse_id_;
     if (nav_ && !nav_->has_goal() && (now_ms - last_loot_retry_nav_ms_) >= 500) {
         last_loot_retry_nav_ms_ = now_ms;
-        const std::string err = nav_->go_to_spawn(pending_loot_retry_corpse_id_, 2.0f);
-        if (!err.empty()) {
-            log::info("[loot_retry] char={} go_to_spawn({}) failed ({}); falling back to straight walk",
-                      conn_->character_name(), pending_loot_retry_corpse_id_, err);
-            nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
-        }
+        nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
     }
     return true;
 }
@@ -3516,8 +3510,8 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     const bool arrived_at_corpse =
         nav_ && epic_walking_corpse_id_ == best_id && !nav_->has_goal() &&
         (now_ms - last_epic_corpse_nav_ms_) >= 300;
-    const float direct_loot_dist = std::max(14.0f, best_max_reach - 4.0f);
-    if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= best_max_reach)) {
+    const float direct_loot_dist = 12.0f;
+    if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= 15.0f)) {
         if (nav_ && nav_->has_goal()) nav_->stop("Reached corpse for epic loot");
         if ((now_ms - last_epic_loot_attempt_ms_) >= 1500) {
             epic_walking_corpse_id_ = 0;
