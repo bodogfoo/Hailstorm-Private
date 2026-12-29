@@ -1455,15 +1455,24 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                 // Re-stagger remaining peers so all 23 do not race on the same tick.
                 corpse_first_seen_ms_[cid] = now_ms;
             } else if (verb == "/epic_handoff") {
-                // Another box peer opened this corpse and left a NO DROP epic item specifically for us.
+                // Format: "/epic_handoff <corpse_id> <recipient_name>"
+                // Broadcast over AllExceptSelf so it matches by character_name reliably (never dropped by session_id mismatch).
+                if (!owner_tok.empty() && !iequals(my_name, owner_tok)) {
+                    ack.ok = true;
+                    ack.message = "handoff for another character";
+                    return ack;
+                }
                 recently_looted_corpses_.erase(cid);
                 corpse_busy_until_ms_.erase(cid);
                 peer_corpse_locked_until_ms_.erase(cid);
                 corpse_first_seen_ms_.erase(cid);
                 epic_handoff_corpse_id_ = cid;
-                force_epic_corpse_check_until_ms_ = now_ms + 15000;
+                force_epic_corpse_check_until_ms_ = now_ms + 20000;
                 log::info("[epic_loot] char={} received handoff for corpse {} -> looting immediately",
                           my_name, cid);
+                if (conn_) {
+                    conn_->show_chat(std::format("Master Looter handoff: heading to corpse {} for your epic item!", cid), 15);
+                }
             } else if (verb == "/epic_corpse_empty") {
                 peer_corpse_locked_until_ms_.erase(cid);
                 recently_looted_corpses_[cid] = now_ms;
@@ -3049,16 +3058,15 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     if (tick_loot_distance_retry(now_ms)) return;
     if (now_ms < loot_busy_pause_until_ms_) return;
 
-    // Loot window is now closed: notify any peers we left NO DROP epic items for so they loot immediately.
+    // Loot window is now closed: notify the next peer we left a NO DROP epic item for so they loot immediately.
     if (!pending_epic_handoffs_.empty() && bus_.connected()) {
         auto handoffs = std::move(pending_epic_handoffs_);
         pending_epic_handoffs_.clear();
-        // Send to the first waiting recipient first (they will chain-handoff any remaining items to the next peer).
+        // Broadcast with explicit recipient character name (AllExceptSelf) so broker never drops it on session_id mismatch.
         const auto& [hcid, recipient] = handoffs.front();
         ipc::CommandPacket pkt;
-        pkt.scope = ipc::CommandScope::TargetPeer;
-        pkt.target = recipient;
-        pkt.command = std::format("/epic_handoff {}", hcid);
+        pkt.scope = ipc::CommandScope::AllExceptSelf;
+        pkt.command = std::format("/epic_handoff {} {}", hcid, recipient);
         bus_.send_command(std::move(pkt));
         log::info("[epic_loot] char={} handed off corpse {} to {}",
                   conn_->character_name(), hcid, recipient);
@@ -3071,6 +3079,30 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     }
 
     const bool forced = (now_ms < force_epic_corpse_check_until_ms_);
+    const bool has_direct_handoff = (epic_handoff_corpse_id_ != 0);
+
+    // Master Looter architecture: Dunos is the single Master Looter who scans and opens corpses,
+    // loots gems/chests/own upgrades, and sends /epic_handoff to the exact toon who needs any NO DROP
+    // epic page/book. All other 23 toons stay put unless they received a direct /epic_handoff
+    // (or Dunos is not online in this zone, in which case Yavaha/others fall back cleanly).
+    constexpr std::string_view kMasterLooter = "Dunos";
+    const bool i_am_master_looter = iequals(conn_->character_name(), kMasterLooter);
+    bool master_looter_in_zone = i_am_master_looter;
+    if (!master_looter_in_zone && bus_.connected()) {
+        const std::string my_zone = conn_->world().zone_short_name;
+        for (const auto& p : bus_.cached_roster()) {
+            if (p.online && iequals(p.character_name, kMasterLooter) && iequals(p.zone_short, my_zone)) {
+                master_looter_in_zone = true;
+                break;
+            }
+        }
+    }
+    if (master_looter_in_zone && !i_am_master_looter && !has_direct_handoff) {
+        epic_walking_corpse_id_ = 0;
+        release_corpse_lock();
+        return;
+    }
+
     const bool combat_or_assist_active = conn_->in_combat();
     if (last_player_moved_ || combat_or_assist_active) {
         epic_walking_corpse_id_ = 0;
