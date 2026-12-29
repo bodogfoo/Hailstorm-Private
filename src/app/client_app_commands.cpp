@@ -911,6 +911,38 @@ void ClientApp::tick_combat_controller() {
         }
     }
 
+    // Priority "Melee Engage" rush: bring melee classes right into spitting distance of the MA's target.
+    if (melee_engage_target_id_ != 0) {
+        if (now_ms >= melee_engage_until_ms_ || last_player_moved_) {
+            melee_engage_target_id_ = 0;
+        } else {
+            const auto& world = conn_->world();
+            const game::Spawn* me = world.player();
+            auto it = world.spawns.find(melee_engage_target_id_);
+            if (!me || me->is_corpse || it == world.spawns.end() || it->second.is_corpse) {
+                melee_engage_target_id_ = 0;
+            } else {
+                const float dist = game::player_distance(&it->second.position, &me->position, 1.0f);
+                const float melee_stop = std::max(8.0f, it->second.melee_radius + 4.0f);
+                if (conn_->world().target_id != melee_engage_target_id_) {
+                    conn_->set_target(melee_engage_target_id_);
+                }
+                if (!conn_->auto_attack()) conn_->set_auto_attack(true);
+                if (dist <= melee_stop) {
+                    if (nav_ && nav_->has_goal()) nav_->stop("");
+                    melee_engage_target_id_ = 0;
+                } else {
+                    if (conn_->sitting()) conn_->set_sitting(false);
+                    if (nav_ && (!nav_->has_goal() || (now_ms - last_melee_engage_nav_ms_) >= 1200)) {
+                        last_melee_engage_nav_ms_ = now_ms;
+                        nav_->go_to_spawn(melee_engage_target_id_, 5.0f);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
     const bool porting_active =
         (pocket_porter_.phase != PocketPorterState::Phase::Idle &&
          pocket_porter_.phase != PocketPorterState::Phase::PostZoneMove) ||
@@ -1491,6 +1523,62 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         run_slash_auto_aa(rest);
         ack.ok = true;
         ack.message = "autoaa command dispatched";
+        return ack;
+    }
+
+    if (verb == "/hmelee_engage") {
+        if (!in_game) {
+            ack.ok = false;
+            ack.message = "cannot melee engage while not in game";
+            return ack;
+        }
+        const auto& world = conn_->world();
+        const game::Spawn* me = world.player();
+        if (!me || me->is_corpse) {
+            ack.ok = false;
+            ack.message = "dead or no player spawn";
+            return ack;
+        }
+        const std::string cls = std::string(game::class_short_name(me->class_id));
+        const bool is_melee_class =
+            cls == "WAR" || cls == "PAL" || cls == "SHD" || cls == "MNK" ||
+            cls == "ROG" || cls == "RNG" || cls == "BRD" || cls == "BST" || cls == "BER";
+        const bool melee_enabled = combat_engine_ && combat_engine_->profile().allow_melee_attack;
+        if (!is_melee_class && !melee_enabled) {
+            ack.ok = true;
+            ack.message = "skipped (caster)";
+            return ack;
+        }
+        std::uint32_t tid = 0;
+        const std::string tok = game::next_cmd_arg(rest);
+        if (!tok.empty()) {
+            try { tid = static_cast<std::uint32_t>(std::stoul(tok)); } catch (...) {}
+        }
+        if (tid == 0) tid = world.target_id;
+        auto it = world.spawns.find(tid);
+        if (tid == 0 || it == world.spawns.end() || it->second.is_corpse || !it->second.is_npc) {
+            ack.ok = false;
+            ack.message = "no valid live NPC target in zone";
+            return ack;
+        }
+        const std::uint64_t now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+        conn_->stop_follow(false);
+        epic_walking_corpse_id_ = 0;
+        to_me_move_target_.clear();
+        if (conn_->sitting()) conn_->set_sitting(false);
+        if (combat_engine_ && !combat_engine_->running()) {
+            combat_engine_->start();
+        }
+        conn_->set_target(tid);
+        conn_->set_auto_attack(true);
+        melee_engage_target_id_ = tid;
+        melee_engage_until_ms_ = now_ms + 15000;
+        last_melee_engage_nav_ms_ = now_ms;
+        if (nav_) nav_->go_to_spawn(tid, 5.0f);
+        log::info("[melee_engage] char={} ({}) rushing target {} ({})",
+                  conn_->character_name(), cls, tid, it->second.name);
+        ack.ok = true;
+        ack.message = "rushing " + it->second.name;
         return ack;
     }
 
@@ -2450,6 +2538,30 @@ bool ClientApp::handle_commander_command(std::string_view action, std::string_vi
         slash_cmd = arg.empty() ? "/tphere" : ("/tphere " + std::string(arg));
     } else if (act == "sell_gems") {
         slash_cmd = "/sellgems";
+    } else if (act == "melee_engage") {
+        std::uint32_t tid = 0;
+        if (conn_ && conn_->world().target_id != 0) {
+            const auto& sp_map = conn_->world().spawns;
+            if (auto it = sp_map.find(conn_->world().target_id);
+                it != sp_map.end() && it->second.is_npc && !it->second.is_corpse) {
+                tid = it->first;
+            }
+        }
+        if (tid == 0 && bus_.connected()) {
+            std::string ma_name = (combat_engine_ && !combat_engine_->profile().assist_target.empty())
+                ? combat_engine_->profile().assist_target : std::string("Yavaha");
+            for (const auto& p : bus_.cached_roster()) {
+                if (iequals(p.character_name, ma_name) && p.target_id != 0) {
+                    tid = p.target_id;
+                    break;
+                }
+            }
+        }
+        if (tid == 0) {
+            out_msg = "Melee Engage: target a live mob on Main Assist first.";
+            return false;
+        }
+        slash_cmd = std::format("/hmelee_engage {}", tid);
     } else if (act == "gear_audit") {
         slash_cmd = "/gearaudit";
     } else if (act == "to_me") {
@@ -2757,8 +2869,7 @@ std::uint32_t resolve_active_or_nearest_corpse(const net::GameConnection& conn,
 
 void ClientApp::on_too_far_to_loot() {
     if (!conn_ || !player_ready_ || screen_ != Screen::InGame) return;
-    const auto now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+    const auto now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
     const std::uint32_t cid = resolve_active_or_nearest_corpse(*conn_, epic_auto_loot_opened_corpse_id_);
     if (cid == 0) return;
 
@@ -2770,7 +2881,13 @@ void ClientApp::on_too_far_to_loot() {
     pending_loot_retry_until_ms_ = now_ms + 15000;
     epic_walking_corpse_id_ = cid;
     last_loot_retry_nav_ms_ = now_ms;
-    if (nav_) nav_->go_to_spawn(cid, 2.0f);
+    if (nav_) {
+        const std::string err = nav_->go_to_spawn(cid, 2.0f);
+        if (!err.empty()) {
+            log::warn("[loot_retry] char={} go_to_spawn({}) failed: {}",
+                      conn_->character_name(), cid, err);
+        }
+    }
 }
 
 void ClientApp::on_corpse_busy() {
@@ -2846,7 +2963,11 @@ bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
     epic_walking_corpse_id_ = pending_loot_retry_corpse_id_;
     if (nav_ && !nav_->has_goal() && (now_ms - last_loot_retry_nav_ms_) >= 500) {
         last_loot_retry_nav_ms_ = now_ms;
-        nav_->go_to_spawn(pending_loot_retry_corpse_id_, 2.0f);
+        const std::string err = nav_->go_to_spawn(pending_loot_retry_corpse_id_, 2.0f);
+        if (!err.empty()) {
+            log::warn("[loot_retry] char={} go_to_spawn({}) failed: {}",
+                      conn_->character_name(), pending_loot_retry_corpse_id_, err);
+        }
     }
     return true;
 }
@@ -2936,10 +3057,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     }
 
     const bool forced = (now_ms < force_epic_corpse_check_until_ms_);
-    const bool combat_or_assist_active = forced
-        ? conn_->in_combat()
-        : (conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
-           !last_combat_snapshot_.xtarget_haters.empty());
+    const bool combat_or_assist_active = conn_->in_combat();
     if (last_player_moved_ || combat_or_assist_active) {
         epic_walking_corpse_id_ = 0;
         release_corpse_lock();

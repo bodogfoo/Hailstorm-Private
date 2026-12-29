@@ -550,6 +550,16 @@ local function drawClientsTab(s, h)
   if ui.IsItemHovered() then
     ui.SetTooltip("Equip better armor (destroy lesser), equip better weapons (keep old in bag), and equip Noobie Item v2.")
   end
+  ui.SameLine()
+  ui.PushStyleColor(ui.Col.Button, C.danger[1] * 0.72, C.danger[2] * 0.35, C.danger[3] * 0.20, 0.90)
+  ui.PushStyleColor(ui.Col.ButtonHovered, C.danger[1], C.danger[2] * 0.45, C.danger[3] * 0.25, 1.0)
+  if ui.Button("Melee Engage##btnMeleeEngage") then
+    runCommander("melee_engage", "all", "")
+  end
+  ui.PopStyleColor(2)
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Send all melee classes (WAR/PAL/SHD/MNK/ROG/RNG/BRD/BST/BER) straight into melee range of the Main Assist's target and attack.")
+  end
 
   -- Single Compact Row: Group Filter Buttons + Online Count + Auto-Headless + Online Only
   local groupTabs = {
