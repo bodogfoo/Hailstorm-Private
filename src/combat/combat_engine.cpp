@@ -1217,6 +1217,15 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
         }
 
         // Evaluate out-of-combat / always rules (self buffs, out-of-combat heals, etc.)
+        const bool is_bard = (profile_.class_short == "BRD" || snapshot.class_short == "BRD");
+        if (is_bard && snapshot.casting && !profile_.dry_run &&
+            last_bard_song_start_ms_ != 0 &&
+            (snapshot.now_ms - last_bard_song_start_ms_) >= 3350 &&
+            (snapshot.now_ms - last_bard_stop_ms_) >= 1000) {
+            actions.stop_cast();
+            last_bard_stop_ms_ = snapshot.now_ms;
+            return;
+        }
         if (!snapshot.in_combat && !snapshot.memorizing) {
             RuleSelection ooc = select_next_rule(snapshot, profile_, nullptr, false, false, last_rule_used_ms_);
             if (ooc.rule) {
@@ -1235,6 +1244,7 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
                         ok = actions.cast_gem(ooc.gem->gem_index);
                     }
                     if (ok) {
+                        if (is_bard) last_bard_song_start_ms_ = snapshot.now_ms;
                         last_rule_used_ms_[ooc.rule->name] = snapshot.now_ms;
                         last_cast_ = ooc.resolved_spell_name;
                         append_action(snapshot.now_ms, profile_.dry_run, "cast", ooc.summary, &actions);
@@ -1367,6 +1377,20 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
         return;
     }
 
+    // Bard song twist: EverQuest bard songs auto-repeat forever once started, keeping snapshot.casting=true.
+    // Stop the current song after 3.35s (right after its 3.0s pulse lands) so the next song in the twist casts.
+    const bool is_bard = (profile_.class_short == "BRD" || snapshot.class_short == "BRD");
+    if (is_bard && snapshot.casting && !profile_.dry_run) {
+        if (last_bard_song_start_ms_ == 0) {
+            last_bard_song_start_ms_ = snapshot.now_ms;
+        } else if ((snapshot.now_ms - last_bard_song_start_ms_) >= 3350 &&
+                   (snapshot.now_ms - last_bard_stop_ms_) >= 1000) {
+            actions.stop_cast();
+            last_bard_stop_ms_ = snapshot.now_ms;
+            return;
+        }
+    }
+
     // Evaluate priority rules (healing/lifetaps/dots/nukes/abilities).
     RuleSelection sel = select_next_rule(snapshot, profile_, hostile, true, true, last_rule_used_ms_);
     if (!sel.rule) {
@@ -1385,6 +1409,7 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             ok = actions.cast_gem(sel.gem->gem_index);
         }
         if (ok) {
+            if (is_bard) last_bard_song_start_ms_ = snapshot.now_ms;
             last_rule_used_ms_[sel.rule->name] = snapshot.now_ms;
             last_cast_ = sel.resolved_spell_name;
             append_action(snapshot.now_ms, profile_.dry_run, "cast", sel.summary, &actions);

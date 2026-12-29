@@ -45,6 +45,16 @@ public:
     void set_assist_target(std::string assist_target);
     void set_follow_target(std::string follow_target);
 
+    void set_pull_mode(PullMode mode);
+    bool set_fight_to_target(std::uint32_t spawn_id, std::string target_name);
+    bool start_pulling(const Vec3* camp_pos_if_unset = nullptr);
+    bool start_fight_to_target(std::uint32_t spawn_id, std::string target_name);
+    bool start_pull_to_camp(const Vec3* camp_pos_if_unset = nullptr);
+    void stop_pulling(ICombatActions* actions, std::string_view reason = "Pulling stopped");
+    void set_camp_position(const Vec3& pos);
+    void clear_camp_position();
+    void set_pull_radius(float radius);
+
     void request_rememorize();
     void clear_logs();
 
@@ -88,6 +98,8 @@ private:
     float engaged_target_distance_ = 0.0f;
     std::uint64_t last_rememorize_attempt_ms_ = 0;
     std::uint64_t last_tick_ms_ = 0;
+    std::uint64_t last_bard_song_start_ms_ = 0;
+    std::uint64_t last_bard_stop_ms_ = 0;
 
     std::string character_name_;
     std::string class_short_;
@@ -119,6 +131,28 @@ private:
     bool try_support_action(const CombatSnapshot& snapshot, ICombatActions& actions);
     bool try_pet_summon(const CombatSnapshot& snapshot, ICombatActions& actions);
     bool try_crowd_control(const CombatSnapshot& snapshot, std::uint32_t main_target_id, ICombatActions& actions);
+
+    const SpawnSnapshot* find_nearest_xtarget_hater(const CombatSnapshot& snapshot, const Vec3& ref_pos) const;
+    const SpawnSnapshot* find_next_camp_pull_target(const CombatSnapshot& snapshot) const;
+    bool update_pulling(const CombatSnapshot& snapshot,
+                        ICombatActions& actions,
+                        const SpawnSnapshot*& out_hostile,
+                        std::string& out_reject_reason,
+                        bool& out_handled_movement);
+    void clear_pull_runtime(bool clear_camp = false);
+
+    PullMode pull_mode_ = PullMode::None;
+    PullPhase pull_phase_ = PullPhase::Idle;
+    bool pull_active_ = false;
+    std::uint32_t fight_to_target_id_ = 0;
+    std::string fight_to_target_name_;
+    bool has_camp_ = false;
+    Vec3 camp_pos_{};
+    std::uint32_t pull_target_id_ = 0;
+    std::string pull_target_name_;
+    std::uint32_t pull_nav_target_id_ = 0;
+    bool pull_nav_to_camp_ = false;
+    std::string pull_status_;
 
     LoadoutAudit last_audit_{};
     MovementController movement_{};

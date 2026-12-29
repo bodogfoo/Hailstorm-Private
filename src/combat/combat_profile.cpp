@@ -1053,7 +1053,7 @@ CombatProfile make_brd_profile() {
     set_gem(p, 0, "War March of Muram|War March of the Mastruq|Warsong of Zek|McVaxius' Rousing Rondo|Verses of Victory|Anthem de Arms", true);
     set_gem(p, 1, "Warsong of the Vah Shir|Rizlona's Call of Flame|Echo of the Trusik|Song of the Storm|Chant of Battle", true);
     set_gem(p, 2, "Chorus of Marr|Cantata of Life|Cantata of Replenishment|Chorus of Replenishment|Hymn of Restoration", true);
-    set_gem(p, 3, "Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus", false);
+    set_gem(p, 3, "Luvwen's Aria of Serenity|Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus", false);
 
     auto add_song = [&](std::string name, std::string spec, int gem, int prio, CombatCondition cond) {
         CombatSpellRule r;
@@ -1065,7 +1065,7 @@ CombatProfile make_brd_profile() {
         r.priority = prio;
         r.min_mana_pct = 0;
         r.max_range = 200.0f;
-        r.cooldown_ms = 11000; // 4 songs x 3s cast = 12s twist cycle
+        r.cooldown_ms = 9000; // 3-4 song x 3.35s twist cycle
         r.require_buff_missing = false;
         r.detrimental = false;
         p.rules.push_back(std::move(r));
@@ -1076,7 +1076,7 @@ CombatProfile make_brd_profile() {
              2, 96, CombatCondition::InCombatOnly);
     add_song("SongRegen", "Chorus of Marr|Cantata of Life|Cantata of Replenishment|Chorus of Replenishment|Hymn of Restoration",
              3, 92, CombatCondition::Always);
-    add_song("SongAria", "Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus",
+    add_song("SongAria", "Luvwen's Aria of Serenity|Arcane Aria|Psalm of Veeshan|Rizlona's Embers|Selo's Accelerating Chorus",
              4, 88, CombatCondition::InCombatOnly);
 
     {
