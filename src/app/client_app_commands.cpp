@@ -2978,8 +2978,9 @@ bool ClientApp::tick_loot_distance_retry(std::uint64_t now_ms) {
         last_loot_retry_nav_ms_ = now_ms;
         const std::string err = nav_->go_to_spawn(pending_loot_retry_corpse_id_, 2.0f);
         if (!err.empty()) {
-            log::warn("[loot_retry] char={} go_to_spawn({}) failed: {}",
+            log::info("[loot_retry] char={} go_to_spawn({}) failed ({}); falling back to straight walk",
                       conn_->character_name(), pending_loot_retry_corpse_id_, err);
+            nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
         }
     }
     return true;
@@ -3157,7 +3158,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     };
     auto is_corpse_safe = [&](const game::Spawn& corpse, float dist_to_me, bool is_handoff) -> bool {
         if (std::abs(corpse.position.z - me->position.z) > kMaxCorpseZRadius) return false;
-        if (is_handoff || dist_to_me <= 22.0f) return true; // already standing over corpse or direct epic handoff
+        if (is_handoff || dist_to_me <= 22.0f || (forced && dist_to_me <= 85.0f)) return true; // standing over corpse, handoff, or explicit Check Nearby Corpses
         if (anchor && !forced) {
             if (std::abs(corpse.position.z - anchor->position.z) > kMaxCorpseZRadius) return false;
             if (game::player_distance(&corpse.position, &anchor->position, 1.2f) > kMaxLeaderCorpseRadius) {
@@ -3291,7 +3292,12 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
             (!nav_->has_goal() && (now_ms - last_epic_corpse_nav_ms_) >= 600)) {
             epic_walking_corpse_id_ = best_id;
             last_epic_corpse_nav_ms_ = now_ms;
-            nav_->go_to_spawn(best_id, 2.0f);
+            const std::string err = nav_->go_to_spawn(best_id, 2.0f);
+            if (!err.empty()) {
+                if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
+                    nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+                }
+            }
         }
     }
 }
