@@ -1281,6 +1281,11 @@ private:
     std::uint32_t epic_locked_corpse_id_ = 0;
     std::uint32_t epic_handoff_corpse_id_ = 0;
     std::vector<std::pair<std::uint32_t, std::string>> pending_epic_handoffs_;
+    // Master Looter (Dunos) in-memory gear-upgrade auction over IPC (no other toons need to open the corpse).
+    std::uint32_t gear_poll_corpse_id_ = 0;
+    std::uint64_t gear_poll_resolve_at_ms_ = 0;
+    std::string gear_poll_best_char_;
+    double gear_poll_best_score_ = 0.0;
     std::uint32_t pending_loot_retry_corpse_id_ = 0;
     std::uint64_t pending_loot_retry_until_ms_ = 0;
     std::uint64_t last_loot_retry_nav_ms_ = 0;

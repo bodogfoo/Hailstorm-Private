@@ -1427,7 +1427,8 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         return ack;
     }
 
-    if (verb == "/epic_corpse_lock" || verb == "/epic_corpse_unlock" || verb == "/epic_corpse_empty") {
+    if (verb == "/epic_corpse_lock" || verb == "/epic_corpse_unlock" ||
+        verb == "/epic_corpse_empty" || verb == "/epic_handoff") {
         std::string_view arg_rest = rest;
         const std::string_view cid_tok = game::next_cmd_arg(arg_rest);
         const std::string_view owner_tok = trim(arg_rest);
@@ -1471,7 +1472,7 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                 log::info("[epic_loot] char={} received handoff for corpse {} -> looting immediately",
                           my_name, cid);
                 if (conn_) {
-                    conn_->show_chat(std::format("Master Looter handoff: heading to corpse {} for your epic item!", cid), 15);
+                    conn_->show_chat(std::format("Master Looter handoff: heading to corpse {} for your loot!", cid), 15);
                 }
             } else if (verb == "/epic_corpse_empty") {
                 peer_corpse_locked_until_ms_.erase(cid);
@@ -1482,6 +1483,116 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
                     epic_walking_corpse_id_ = 0;
                     if (nav_ && nav_->has_goal()) nav_->stop("");
                 }
+            }
+        }
+        ack.ok = true;
+        ack.message = "ok";
+        return ack;
+    }
+
+    if (verb == "/epic_gear_need") {
+        // Format: cid|id|equip_slots|classes|races|ac|hp|mana|damage|delay|req_level|lore_group|item_type|haste|attack|name
+        if (conn_ && player_ready_ && screen_ == Screen::InGame && stats_ui_ && stats_ui_->character() && bus_.connected()) {
+            std::vector<std::string_view> parts;
+            std::size_t pos = 0;
+            while (pos <= rest.size() && parts.size() < 15) {
+                const std::size_t bar = rest.find('|', pos);
+                if (bar == std::string_view::npos) break;
+                parts.push_back(rest.substr(pos, bar - pos));
+                pos = bar + 1;
+            }
+            if (parts.size() == 15 && pos <= rest.size()) {
+                parts.push_back(rest.substr(pos));
+                std::uint32_t cid = 0;
+                net::Item probe;
+                probe.no_rent = 1;
+                try {
+                    cid = static_cast<std::uint32_t>(std::stoul(std::string(parts[0])));
+                    probe.id = static_cast<std::uint32_t>(std::stoul(std::string(parts[1])));
+                    probe.equip_slots = static_cast<std::uint32_t>(std::stoul(std::string(parts[2])));
+                    probe.classes = static_cast<std::uint32_t>(std::stoul(std::string(parts[3])));
+                    probe.races = static_cast<std::uint32_t>(std::stoul(std::string(parts[4])));
+                    probe.ac = static_cast<std::int32_t>(std::stol(std::string(parts[5])));
+                    probe.hp = static_cast<std::int32_t>(std::stol(std::string(parts[6])));
+                    probe.mana = static_cast<std::int32_t>(std::stol(std::string(parts[7])));
+                    probe.damage = static_cast<std::int32_t>(std::stol(std::string(parts[8])));
+                    probe.delay = static_cast<std::uint8_t>(std::stoul(std::string(parts[9])));
+                    probe.req_level = static_cast<std::int32_t>(std::stol(std::string(parts[10])));
+                    probe.lore_group = static_cast<std::int32_t>(std::stol(std::string(parts[11])));
+                    probe.item_type = static_cast<std::uint8_t>(std::stoul(std::string(parts[12])));
+                    probe.haste = static_cast<std::int32_t>(std::stol(std::string(parts[13])));
+                    probe.attack = static_cast<std::int32_t>(std::stol(std::string(parts[14])));
+                    probe.name = std::string(parts[15]);
+                } catch (...) {
+                    cid = 0;
+                }
+                const auto& spawns = conn_->world().spawns;
+                const auto sp_it = (cid != 0) ? spawns.find(cid) : spawns.end();
+                if (sp_it != spawns.end() && sp_it->second.is_corpse && probe.equip_slots != 0) {
+                    bool lore_owned = false;
+                    if (probe.is_lore()) {
+                        for (const auto& [slot, inv_item] : conn_->inventory().items()) {
+                            if (inv_item.id == probe.id) { lore_owned = true; break; }
+                            for (const auto& bi : inv_item.contents) {
+                                if (bi.item.id == probe.id) { lore_owned = true; break; }
+                            }
+                            if (lore_owned) break;
+                        }
+                    }
+                    if (!lore_owned) {
+                        game::CompareOptions cmp_opts;
+                        cmp_opts.class_mask = conn_->player_class_mask();
+                        cmp_opts.can_use_all = conn_->server_ext().can_use_all_items(*conn_);
+                        const auto& profile = conn_->profile();
+                        cmp_opts.dual_wield = profile && profile->skills.size() > 22 && profile->skills[22] > 0;
+                        cmp_opts.slots_available = 0;
+                        for (int s = 0; s < 23; ++s) {
+                            if (game::inv_slot_available(s, profile ? profile->inventory_slot_mask : 0xffffffffu,
+                                                         profile ? profile->expansions : 0, 32)) {
+                                cmp_opts.slots_available |= 1u << s;
+                            }
+                        }
+                        game::mechanics::CharacterSheet cmp_scratch;
+                        if (auto cmp = game::compare_item(*stats_ui_->character(), probe, cmp_opts, cmp_scratch);
+                            cmp && cmp->usable && !cmp->slots.empty()) {
+                            const auto& best = cmp->slots.front();
+                            if (best.verdict == game::Verdict::Upgrade ||
+                                (best.verdict == game::Verdict::Mixed && best.score > 0.0)) {
+                                ipc::CommandPacket bid;
+                                bid.scope = ipc::CommandScope::AllExceptSelf;
+                                bid.command = std::format("/epic_gear_bid {} {} {:.2f}",
+                                                          cid, conn_->character_name(), best.score);
+                                bus_.send_command(std::move(bid));
+                                log::info("[epic_loot] char={} bid +{:.1f} for \"{}\" on corpse {}",
+                                          conn_->character_name(), best.score, probe.name, cid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ack.ok = true;
+        ack.message = "ok";
+        return ack;
+    }
+
+    if (verb == "/epic_gear_bid") {
+        // Format: "/epic_gear_bid <corpse_id> <bidder_name> <score>"
+        std::string_view arg_rest = rest;
+        const std::string_view cid_tok = game::next_cmd_arg(arg_rest);
+        const std::string_view bidder_tok = game::next_cmd_arg(arg_rest);
+        const std::string_view score_tok = trim(arg_rest);
+        std::uint32_t cid = 0;
+        double score = 0.0;
+        try { cid = static_cast<std::uint32_t>(std::stoul(std::string(cid_tok))); } catch (...) {}
+        try { score = std::stod(std::string(score_tok)); } catch (...) {}
+        if (cid != 0 && cid == gear_poll_corpse_id_ && !bidder_tok.empty() && score > 0.0) {
+            const std::string bidder(bidder_tok);
+            if (gear_poll_best_char_.empty() ||
+                score > gear_poll_best_score_ + 0.01 ||
+                (std::abs(score - gear_poll_best_score_) <= 0.01 && bidder < gear_poll_best_char_)) {
+                gear_poll_best_char_ = bidder;
+                gear_poll_best_score_ = score;
             }
         }
         ack.ok = true;
@@ -2847,6 +2958,37 @@ void ClientApp::evaluate_epic_loot_session() {
             if (!already_queued) {
                 pending_epic_handoffs_.emplace_back(sess->corpse_id, final_recipient);
             }
+        } else if (item.equip_slots != 0 && !item.is_bag() && item.no_rent != 0 &&
+                   !epic_manager_->policy().dry_run && bus_.connected()) {
+            // Master Looter gear-upgrade auction: broadcast item stats to raid peers so they evaluate
+            // in-memory without walking to or opening the corpse; highest upgrade bidder gets handed off.
+            const auto mono_now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+            if (gear_poll_corpse_id_ != sess->corpse_id) {
+                gear_poll_corpse_id_ = sess->corpse_id;
+                gear_poll_best_char_.clear();
+                gear_poll_best_score_ = 0.0;
+            }
+            gear_poll_resolve_at_ms_ = mono_now_ms + 450;
+            ipc::CommandPacket poll;
+            poll.scope = ipc::CommandScope::AllExceptSelf;
+            poll.command = std::format("/epic_gear_need {}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                                       sess->corpse_id,
+                                       item.id,
+                                       item.equip_slots,
+                                       item.classes,
+                                       item.races,
+                                       item.ac,
+                                       item.hp,
+                                       item.mana,
+                                       item.damage,
+                                       item.delay,
+                                       item.req_level,
+                                       item.lore_group,
+                                       static_cast<unsigned>(item.item_type),
+                                       item.haste,
+                                       item.attack,
+                                       sanitize_diag(item.name));
+            bus_.send_command(std::move(poll));
         }
     }
     if (!slots_to_loot.empty()) {
@@ -3070,6 +3212,27 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         bus_.send_command(std::move(pkt));
         log::info("[epic_loot] char={} handed off corpse {} to {}",
                   conn_->character_name(), hcid, recipient);
+    }
+
+    // Resolve Master Looter gear-upgrade auction once the 450ms peer bid window expires.
+    if (gear_poll_corpse_id_ != 0 && now_ms >= gear_poll_resolve_at_ms_) {
+        const std::uint32_t gcid = gear_poll_corpse_id_;
+        const std::string winner = std::move(gear_poll_best_char_);
+        const double best_score = gear_poll_best_score_;
+        gear_poll_corpse_id_ = 0;
+        gear_poll_resolve_at_ms_ = 0;
+        gear_poll_best_char_.clear();
+        gear_poll_best_score_ = 0.0;
+        if (!winner.empty() && bus_.connected()) {
+            ipc::CommandPacket pkt;
+            pkt.scope = ipc::CommandScope::AllExceptSelf;
+            pkt.command = std::format("/epic_handoff {} {}", gcid, winner);
+            bus_.send_command(std::move(pkt));
+            log::info("[epic_loot] Master Looter {} calling {} to loot gear upgrade (+{:.1f}) on corpse {}",
+                      conn_->character_name(), winner, best_score, gcid);
+            conn_->show_chat(std::format("Master Looter: calling {} to loot gear upgrade (+{:.1f}) on corpse {}.",
+                                         winner, best_score, gcid), 15);
+        }
     }
 
     last_evaluated_epic_corpse_id_ = 0;
