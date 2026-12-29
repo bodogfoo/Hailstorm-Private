@@ -1326,6 +1326,9 @@ void ClientApp::update_connection() {
             on_too_far_to_loot();
         } else if (c->text.find("Someone is already looting that corpse") != std::string::npos) {
             on_corpse_busy();
+        } else if (c->text.find("You cannot see your target") != std::string::npos ||
+                   c->text.find("Your target is too far away") != std::string::npos) {
+            on_cannot_see_target();
         }
         game_view_.chat.add(chat_channel(c->kind), c->text, c->rgb, c->color, c->peer);
     }

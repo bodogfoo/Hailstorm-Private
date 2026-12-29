@@ -1376,6 +1376,9 @@ private:
     std::uint32_t melee_engage_target_id_ = 0;
     std::uint64_t melee_engage_until_ms_ = 0;
     std::uint64_t last_melee_engage_nav_ms_ = 0;
+    std::uint64_t last_melee_reposition_ms_ = 0;
+    std::uint32_t melee_reposition_step_ = 0;
+    void on_cannot_see_target();
     void start_pocket_porter(std::string dest_zone, std::string move_target = {}, bool stop_at_entrance = false);
     void tick_pocket_porter(std::uint64_t now_ms);
     void start_shop_routine();

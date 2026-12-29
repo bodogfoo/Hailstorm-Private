@@ -3031,6 +3031,53 @@ std::uint32_t resolve_active_or_nearest_corpse(const net::GameConnection& conn,
 
 } // namespace
 
+void ClientApp::on_cannot_see_target() {
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame || !nav_ || last_player_moved_) return;
+    if (!conn_->auto_attack() && melee_engage_target_id_ == 0) return;
+
+    const auto now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
+    if (now_ms - last_melee_reposition_ms_ < 1200) return;
+
+    const auto& world = conn_->world();
+    const game::Spawn* me = world.player();
+    const std::uint32_t tid = (world.target_id != 0) ? world.target_id : melee_engage_target_id_;
+    if (!me || me->is_corpse || tid == 0) return;
+    const auto it = world.spawns.find(tid);
+    if (it == world.spawns.end() || !it->second.is_npc || it->second.is_corpse) return;
+
+    const game::Spawn& target = it->second;
+    const float dist = game::player_distance(&target.position, &me->position, 1.0f);
+    if (dist > 120.0f) return;
+
+    last_melee_reposition_ms_ = now_ms;
+    const std::uint32_t step = melee_reposition_step_++ % 4;
+    if (conn_->sitting()) conn_->set_sitting(false);
+    conn_->set_running(true);
+    face_target();
+
+    // Reposition cycle when LOS or range fails during melee:
+    // 0 = straight into target center, 1 = 45deg left flank, 2 = 45deg right flank, 3 = behind target.
+    const float offset_dist = std::clamp(target.melee_radius * 0.55f, 3.0f, 5.5f);
+    glm::vec3 dest = target.position;
+    if (step == 1 || step == 2) {
+        const float dx = me->position.x - target.position.x;
+        const float dy = me->position.y - target.position.y;
+        const float base_angle = std::atan2(dy, dx);
+        const float angle = base_angle + (step == 1 ? 0.785398f : -0.785398f); // +/- 45 deg
+        dest.x = target.position.x + std::cos(angle) * offset_dist;
+        dest.y = target.position.y + std::sin(angle) * offset_dist;
+    } else if (step == 3) {
+        // EQ heading: 0..512 -> radians; move opposite the target's facing direction (behind).
+        const float behind_rad = (target.heading * (6.2831853f / 512.0f)) + 3.1415926f;
+        dest.x = target.position.x + std::cos(behind_rad) * offset_dist;
+        dest.y = target.position.y + std::sin(behind_rad) * offset_dist;
+    }
+
+    nav_->go_to_point(dest, step == 0 ? 2.0f : 1.5f, target.name, /*straight=*/true);
+    log::info("[melee] char={} cannot see / too far from {} (dist={:.1f}) -> repositioning step={}",
+              conn_->character_name(), target.name, dist, step);
+}
+
 void ClientApp::on_too_far_to_loot() {
     if (!conn_ || !player_ready_ || screen_ != Screen::InGame) return;
     const auto now_ms = static_cast<std::uint64_t>(net::GameConnection::now_ms());
