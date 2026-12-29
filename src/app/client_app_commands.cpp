@@ -923,7 +923,7 @@ void ClientApp::tick_combat_controller() {
                 melee_engage_target_id_ = 0;
             } else {
                 const float dist = game::player_distance(&it->second.position, &me->position, 1.0f);
-                const float melee_stop = std::max(8.0f, it->second.melee_radius + 4.0f);
+                const float melee_stop = std::clamp(it->second.melee_radius * 0.70f, 4.0f, 7.0f);
                 if (conn_->world().target_id != melee_engage_target_id_) {
                     conn_->set_target(melee_engage_target_id_);
                 }
@@ -933,9 +933,15 @@ void ClientApp::tick_combat_controller() {
                     melee_engage_target_id_ = 0;
                 } else {
                     if (conn_->sitting()) conn_->set_sitting(false);
-                    if (nav_ && (!nav_->has_goal() || (now_ms - last_melee_engage_nav_ms_) >= 1200)) {
+                    if (nav_ && (!nav_->has_goal() || (now_ms - last_melee_engage_nav_ms_) >= 1000)) {
                         last_melee_engage_nav_ms_ = now_ms;
-                        nav_->go_to_spawn(melee_engage_target_id_, 5.0f);
+                        // Use straight-line walk when within 120u (or when mesh stops short of off-mesh bosses
+                        // like Warlord Statue) so melees always close to spitting distance (2..5u).
+                        if (dist <= 120.0f) {
+                            nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
+                        } else {
+                            nav_->go_to_spawn(melee_engage_target_id_, 2.0f);
+                        }
                     }
                     return;
                 }
@@ -1574,7 +1580,14 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         melee_engage_target_id_ = tid;
         melee_engage_until_ms_ = now_ms + 15000;
         last_melee_engage_nav_ms_ = now_ms;
-        if (nav_) nav_->go_to_spawn(tid, 5.0f);
+        const float init_dist = game::player_distance(&it->second.position, &me->position, 1.0f);
+        if (nav_) {
+            if (init_dist <= 120.0f) {
+                nav_->go_to_point(it->second.position, 2.0f, it->second.name, /*straight=*/true);
+            } else {
+                nav_->go_to_spawn(tid, 2.0f);
+            }
+        }
         log::info("[melee_engage] char={} ({}) rushing target {} ({})",
                   conn_->character_name(), cls, tid, it->second.name);
         ack.ok = true;

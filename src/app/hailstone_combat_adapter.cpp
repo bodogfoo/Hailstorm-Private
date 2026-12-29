@@ -69,6 +69,25 @@ combat::SpawnSnapshot convert_spawn(const game::Spawn& sp) {
     out.is_pet = sp.summoned || sp.temp_pet || sp.pet_owner_id != 0;
     out.is_mercenary = sp.mercenary;
     out.targetable = sp.targetable;
+    // Never treat utility/service NPCs (Teleporters, Pocket Porters, Merchants, Bankers, Guildmasters)
+    // as hostile combat targets so melees never get stuck targeting a summoned Teleporter or vendor.
+    if (sp.is_npc && !sp.is_corpse) {
+        if (sp.class_id >= 20 && sp.class_id <= 70) {
+            out.targetable = false;
+        } else {
+            std::string low = out.name;
+            for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (low.find("teleporter") != std::string::npos ||
+                low.find("pocket porter") != std::string::npos ||
+                low.find("merchant") != std::string::npos ||
+                low.find("banker") != std::string::npos ||
+                low.find("soulbinder") != std::string::npos ||
+                low.find("lorekeeper") != std::string::npos ||
+                low.find("epic vendor") != std::string::npos) {
+                out.targetable = false;
+            }
+        }
+    }
     out.dead = sp.is_corpse || sp.stand_state == 115 || (sp.hp_known && sp.hp_percent == 0);
     out.pet_owner_id = sp.pet_owner_id;
     return out;
@@ -551,6 +570,35 @@ void HailstoneCombatAdapter::move_disengage(const combat::Vec3& target_pos, floa
     const float dist = std::max(25.0f, disengage_distance + 8.0f);
     const glm::vec3 dest(target_pos.x + ux * dist, target_pos.y + uy * dist, me->position.z);
     nav_->go_to_point(dest, 4.0f, "Combat disengage/retreat", true);
+}
+
+std::string HailstoneCombatAdapter::move_to_spawn(std::uint32_t target_id, float distance) {
+    if (!nav_) {
+        return "navigation unavailable";
+    }
+    if (target_id == 0) {
+        return "no target spawn";
+    }
+    if (conn_) conn_->set_running(true);
+    std::string err = nav_->go_to_spawn(target_id, std::max(2.0f, distance));
+    if (!err.empty()) {
+        log::warn("combat [pull]: move_to_spawn({}) failed: {}", target_id, err);
+        if (conn_) conn_->show_chat("Pull nav failed: " + err, 0xd);
+    }
+    return err;
+}
+
+std::string HailstoneCombatAdapter::move_to_point(const combat::Vec3& pos, float distance, std::string_view label) {
+    if (!nav_) {
+        return "navigation unavailable";
+    }
+    if (conn_) conn_->set_running(true);
+    std::string err = nav_->go_to_point(glm::vec3(pos.x, pos.y, pos.z), std::max(2.0f, distance), std::string(label), false);
+    if (!err.empty()) {
+        log::warn("combat [pull]: move_to_point failed: {}", err);
+        if (conn_) conn_->show_chat("Pull nav failed: " + err, 0xd);
+    }
+    return err;
 }
 
 void HailstoneCombatAdapter::stop_movement(std::string_view reason) {
