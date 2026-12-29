@@ -3273,7 +3273,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
     const bool arrived_at_corpse =
         nav_ && epic_walking_corpse_id_ == best_id && !nav_->has_goal() &&
         (now_ms - last_epic_corpse_nav_ms_) >= 300;
-    const float direct_loot_dist = std::min(16.0f, best_max_reach - 2.0f);
+    const float direct_loot_dist = std::max(14.0f, best_max_reach - 4.0f);
     if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= best_max_reach)) {
         if (nav_ && nav_->has_goal()) nav_->stop("Reached corpse for epic loot");
         if ((now_ms - last_epic_loot_attempt_ms_) >= 1500) {
@@ -3288,14 +3288,23 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
             epic_walking_corpse_id_ = best_id;
         }
     } else if (nav_) {
-        if (epic_walking_corpse_id_ != best_id ||
-            (!nav_->has_goal() && (now_ms - last_epic_corpse_nav_ms_) >= 600)) {
+        const bool stopped_short_on_mesh =
+            (epic_walking_corpse_id_ == best_id && !nav_->has_goal() && (now_ms - last_epic_corpse_nav_ms_) >= 600);
+        if (epic_walking_corpse_id_ != best_id || stopped_short_on_mesh) {
             epic_walking_corpse_id_ = best_id;
             last_epic_corpse_nav_ms_ = now_ms;
-            const std::string err = nav_->go_to_spawn(best_id, 2.0f);
-            if (!err.empty()) {
+            if (stopped_short_on_mesh) {
+                // Mesh returned a partial path stopping short of an off-mesh corpse (e.g. Warlord Statue):
+                // walk straight to the corpse from the mesh edge.
                 if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
                     nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+                }
+            } else {
+                const std::string err = nav_->go_to_spawn(best_id, 2.0f);
+                if (!err.empty()) {
+                    if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
+                        nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+                    }
                 }
             }
         }
