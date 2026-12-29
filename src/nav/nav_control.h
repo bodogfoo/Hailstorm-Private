@@ -60,6 +60,7 @@ public:
     virtual void rebuild() = 0;
     virtual void set_overlay(bool on) = 0;
     virtual bool overlay() const = 0;
+    virtual bool is_partial() const { return false; }
 };
 
 } // namespace hailstone::nav

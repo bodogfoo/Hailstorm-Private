@@ -3306,8 +3306,8 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
 
     // LootNScoot-inspired safety parameters: keep characters tight to the group,
     // ignore corpses on other floors, and never walk near live mobs to prevent trains.
-    const float kMaxCorpseRadius = forced ? 100.0f : 65.0f;
-    constexpr float kMaxCorpseZRadius = 30.0f;
+    const float kMaxCorpseRadius = forced ? 150.0f : 65.0f;
+    const float kMaxCorpseZRadius = forced ? 80.0f : 35.0f;
     constexpr float kMaxLeaderCorpseRadius = 65.0f;
     constexpr float kMaxLeaderLeashRadius = 75.0f;
     constexpr float kMobsTooCloseCorpse = 45.0f;
@@ -3352,8 +3352,9 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         return true;
     };
     auto is_corpse_safe = [&](const game::Spawn& corpse, float dist_to_me, bool is_handoff) -> bool {
-        if (std::abs(corpse.position.z - me->position.z) > kMaxCorpseZRadius) return false;
-        if (is_handoff || dist_to_me <= 22.0f || (forced && dist_to_me <= 85.0f)) return true; // standing over corpse, handoff, or explicit Check Nearby Corpses
+        const float max_z = (is_handoff || forced) ? 80.0f : kMaxCorpseZRadius;
+        if (std::abs(corpse.position.z - me->position.z) > max_z) return false;
+        if (is_handoff || dist_to_me <= 22.0f || (forced && dist_to_me <= 150.0f)) return true; // standing over corpse, handoff, or explicit Loot (Dunos)
         if (anchor && !forced) {
             if (std::abs(corpse.position.z - anchor->position.z) > kMaxCorpseZRadius) return false;
             if (game::player_distance(&corpse.position, &anchor->position, 1.2f) > kMaxLeaderCorpseRadius) {
@@ -3496,7 +3497,7 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
                 }
             } else {
                 const std::string err = nav_->go_to_spawn(best_id, 2.0f);
-                if (!err.empty()) {
+                if (!err.empty() || nav_->is_partial()) {
                     if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
                         nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
                     }

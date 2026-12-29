@@ -520,7 +520,19 @@ void HailstoneCombatAdapter::set_stand_state(bool stand) {
 void HailstoneCombatAdapter::move_follow(std::uint32_t target_id, float distance) {
     if (nav_ && target_id != 0) {
         if (conn_) conn_->set_running(true);
-        nav_->go_to_spawn(target_id, std::max(2.0f, distance));
+        const float stop_dist = std::max(2.0f, distance);
+        const std::string err = nav_->go_to_spawn(target_id, stop_dist);
+        if ((!err.empty() || nav_->is_partial()) && conn_) {
+            const auto& world = conn_->world();
+            const game::Spawn* me = world.player();
+            if (auto it = world.spawns.find(target_id); me && it != world.spawns.end()) {
+                const float d = glm::length(glm::vec2(it->second.position - me->position));
+                const float dz = std::abs(it->second.position.z - me->position.z);
+                if (d <= 120.0f && dz <= 40.0f) {
+                    nav_->go_to_point(it->second.position, stop_dist, it->second.name, /*straight=*/true);
+                }
+            }
+        }
     }
 }
 
