@@ -560,6 +560,18 @@ local function drawClientsTab(s, h)
   if ui.IsItemHovered() then
     ui.SetTooltip("Send all melee classes (WAR/PAL/SHD/MNK/ROG/RNG/BRD/BST/BER) straight into melee range of the Main Assist's target and attack.")
   end
+  ui.SameLine()
+  ui.PushStyleColor(ui.Col.Button, C.good[1] * 0.45, C.good[2] * 0.65, C.good[3] * 0.35, 0.90)
+  ui.PushStyleColor(ui.Col.ButtonHovered, C.good[1] * 0.55, C.good[2] * 0.80, C.good[3] * 0.45, 1.0)
+  if ui.Button("Loot (Dunos)##btnLootDunos") then
+    if API.epic and API.epic.Do then
+      API.epic.Do("check_corpses_all")
+    end
+  end
+  ui.PopStyleColor(2)
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Trigger Master Looter (Dunos) to inspect nearby corpses, loot gems/chests/upgrades, and call raid members for epic items & gear upgrades.")
+  end
 
   -- Single Compact Row: Group Filter Buttons + Online Count + Auto-Headless + Online Only
   local groupTabs = {
