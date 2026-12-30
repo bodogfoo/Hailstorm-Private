@@ -1389,7 +1389,19 @@ private:
     void on_corpse_busy();
     bool tick_loot_distance_retry(std::uint64_t now_ms);
     void tick_epic_auto_loot(std::uint64_t now_ms);
+    struct BookArrangeState {
+        enum class Phase : std::uint8_t { Idle, WaitingPickup, WaitingDrop, WaitingStow };
+        Phase phase = Phase::Idle;
+        net::ItemSlot source_slot{};
+        net::ItemSlot target_slot{};
+        std::uint32_t page_item_id = 0;
+        std::string page_item_name;
+        std::uint64_t step_ms = 0;
+    };
+    BookArrangeState book_arrange_{};
+    std::uint64_t last_book_arrange_scan_ms_ = 0;
     void tick_auto_equip_armor(std::uint64_t now_ms);
+    void tick_arrange_epic_book(std::uint64_t now_ms);
     void tick_auto_aa_spend(std::uint64_t now_ms);
     void run_slash_auto_aa(std::string_view args);
     bool handle_lineup_command(std::string_view action, std::string_view arg1, std::string_view arg2,

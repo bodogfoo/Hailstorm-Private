@@ -965,6 +965,7 @@ void ClientApp::tick_combat_controller() {
     }
     tick_epic_auto_loot(now_ms);
     tick_auto_equip_armor(now_ms);
+    tick_arrange_epic_book(now_ms);
     tick_auto_aa_spend(now_ms);
 }
 
@@ -1729,7 +1730,8 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
 
     if (verb == "/gearaudit") {
         last_auto_equip_scan_ms_ = 0;
-        if (conn_) conn_->show_chat("Gear Audit: scanning inventory for armor & weapon upgrades...", 15);
+        last_book_arrange_scan_ms_ = 0;
+        if (conn_) conn_->show_chat("Gear Audit: scanning inventory for armor/weapon upgrades & arranging epic book...", 15);
         ack.ok = true;
         ack.message = "gear audit triggered";
         return ack;
@@ -2167,6 +2169,10 @@ ipc::CommandAckPacket ClientApp::handle_bus_command(const ipc::CommandPacket& cm
         if (auto_equip_.phase != AutoEquipState::Phase::Idle) {
             if (conn_->inventory().cursor()) conn_->auto_inventory();
             auto_equip_ = {};
+        }
+        if (book_arrange_.phase != BookArrangeState::Phase::Idle) {
+            if (conn_->inventory().cursor()) conn_->auto_inventory();
+            book_arrange_ = {};
         }
         epic_walking_corpse_id_ = 0;
         pending_loot_retry_corpse_id_ = 0;
@@ -2812,7 +2818,8 @@ void ClientApp::scan_epic_self() {
         grp = conn_->group().leader;
     }
     const auto now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
     const auto snap = epic::snapshot_from_inventory(
         conn_->inventory(), srv, conn_->character_name(), cls, grp, opts_.account, now_ms, {}, &conn_->tasks());
     epic_manager_->scan_character(snap);
@@ -2838,7 +2845,8 @@ void ClientApp::evaluate_epic_loot_session() {
     ctx.looter_zoning = (screen_ != Screen::InGame);
     ctx.looter_dead = (me_it != world.spawns.end() && me_it->second.is_corpse);
     ctx.now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
 
     if (bus_.connected()) {
         for (const auto& peer : bus_.cached_roster()) {
@@ -3760,6 +3768,134 @@ void ClientApp::tick_auto_equip_armor(std::uint64_t now_ms) {
         }
         return false;
     });
+}
+
+void ClientApp::tick_arrange_epic_book(std::uint64_t now_ms) {
+    if (!conn_ || !player_ready_ || screen_ != Screen::InGame) return;
+    if (auto_equip_.phase != AutoEquipState::Phase::Idle) return;
+
+    const auto& inv = conn_->inventory();
+    const bool has_cursor_coins = std::any_of(
+        conn_->cursor_coins().begin(), conn_->cursor_coins().end(), [](std::uint32_t c) { return c != 0; });
+
+    // Advance an in-flight epic book page move.
+    if (book_arrange_.phase != BookArrangeState::Phase::Idle) {
+        if (book_arrange_.phase == BookArrangeState::Phase::WaitingPickup) {
+            if (const auto* cur = inv.cursor(); cur && cur->id == book_arrange_.page_item_id) {
+                if ((now_ms - book_arrange_.step_ms) >= 300) {
+                    book_arrange_.phase = BookArrangeState::Phase::WaitingDrop;
+                    book_arrange_.step_ms = now_ms;
+                    conn_->click_slot(book_arrange_.target_slot);
+                }
+                return;
+            }
+            if ((now_ms - book_arrange_.step_ms) >= 3000) {
+                if (inv.cursor()) conn_->auto_inventory();
+                book_arrange_ = {};
+                last_book_arrange_scan_ms_ = now_ms;
+            }
+            return;
+        }
+        if (book_arrange_.phase == BookArrangeState::Phase::WaitingDrop) {
+            if ((now_ms - book_arrange_.step_ms) < 350) return;
+            const auto* cur = inv.cursor();
+            if (!cur) {
+                log::info("[epic_book] char={} placed \"{}\" into book slot {}",
+                          conn_->character_name(), book_arrange_.page_item_name,
+                          book_arrange_.target_slot.sub + 1);
+                book_arrange_ = {};
+                last_book_arrange_scan_ms_ = now_ms;
+                return;
+            }
+            if (cur->id != book_arrange_.page_item_id) {
+                // Another item was occupying the target page slot and swapped onto cursor — stow it safely.
+                conn_->auto_inventory();
+                book_arrange_.phase = BookArrangeState::Phase::WaitingStow;
+                book_arrange_.step_ms = now_ms;
+                return;
+            }
+            if ((now_ms - book_arrange_.step_ms) >= 3000) {
+                conn_->auto_inventory();
+                book_arrange_ = {};
+                last_book_arrange_scan_ms_ = now_ms;
+            }
+            return;
+        }
+        if (book_arrange_.phase == BookArrangeState::Phase::WaitingStow) {
+            if (!inv.cursor() || (now_ms - book_arrange_.step_ms) >= 1500) {
+                if (inv.cursor()) conn_->auto_inventory();
+                book_arrange_ = {};
+                last_book_arrange_scan_ms_ = now_ms;
+            }
+            return;
+        }
+        return;
+    }
+
+    // Idle: only scan periodically and when safe (out of combat, no open windows, empty cursor).
+    if ((now_ms - last_book_arrange_scan_ms_) < 1200) return;
+    if (conn_->in_combat() || !last_combat_snapshot_.xtarget_haters.empty()) return;
+    if (conn_->loot_session() || conn_->trade() || conn_->bank() || conn_->merchant()) return;
+    if (inv.cursor() || has_cursor_coins || conn_->confirmation()) return;
+    last_book_arrange_scan_ms_ = now_ms;
+
+    // 1. Find Incomplete Weapon Book 1.5 (item_id 99700, 10-slot combine container) in general slots 23..32.
+    std::int16_t book_slot = -1;
+    const net::Item* book_item = nullptr;
+    for (const auto& [key, item] : inv.items()) {
+        if (key.first != net::kInvPossessions) continue;
+        if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
+        if (item.id == 99700 || iequals(item.name, "Incomplete Weapon Book 1.5")) {
+            book_slot = key.second;
+            book_item = &item;
+            break;
+        }
+    }
+    if (book_slot < 0 || !book_item || book_item->bag_slots < 10) return;
+
+    // Helper: check what item ID is currently at book slot index 0..9.
+    auto book_id_at = [&](std::int16_t idx) -> std::uint32_t {
+        for (const auto& b : book_item->contents) {
+            if (static_cast<std::int16_t>(b.index) == idx) return b.item.id;
+        }
+        return 0;
+    };
+
+    // 2. Find the first Epic 1.5 page (99701..99710) that is not sitting in its matching book slot (page - 1).
+    auto try_move_page = [&](const net::ItemSlot& src, const net::Item& it) -> bool {
+        if (it.id < 99701 || it.id > 99710) return false;
+        const auto target_idx = static_cast<std::int16_t>(it.id - 99701); // Page 1 -> 0 .. Page 10 -> 9
+        if (src.slot == book_slot && src.sub == target_idx) return false;
+        if (book_id_at(target_idx) == it.id) return false; // duplicate page already placed in that slot
+
+        book_arrange_ = {};
+        book_arrange_.phase = BookArrangeState::Phase::WaitingPickup;
+        book_arrange_.source_slot = src;
+        book_arrange_.target_slot = net::ItemSlot::possessions(book_slot, target_idx);
+        book_arrange_.page_item_id = it.id;
+        book_arrange_.page_item_name = it.name;
+        book_arrange_.step_ms = now_ms;
+        conn_->click_slot(src);
+        return true;
+    };
+
+    // Check pages already inside the book (wrong slot) first, then loose/bagged pages in general inventory.
+    for (const auto& b : book_item->contents) {
+        if (try_move_page(net::ItemSlot::possessions(book_slot, static_cast<std::int16_t>(b.index)), b.item)) {
+            return;
+        }
+    }
+    for (const auto& [key, item] : inv.items()) {
+        if (key.first != net::kInvPossessions) continue;
+        if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
+        if (key.second == book_slot) continue;
+        if (try_move_page(net::ItemSlot::possessions(key.second), item)) return;
+        for (const auto& b : item.contents) {
+            if (try_move_page(net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index)), b.item)) {
+                return;
+            }
+        }
+    }
 }
 
 void ClientApp::start_pocket_porter(std::string dest_zone, std::string move_target, bool stop_at_entrance) {
@@ -4691,7 +4827,8 @@ bool ClientApp::handle_epic_command(std::string_view action, std::string_view ar
         return false;
     }
     const auto now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
     auto trim_sv = [](std::string_view sv) -> std::string_view {
         while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
         while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
@@ -4923,7 +5060,8 @@ void ClientApp::apply_local_lineup_scenario(combat::LineupScenario scenario) {
     else if (iequals(grp, "mq_group3") || iequals(grp, "group3")) grp = "Group 3";
     else if (iequals(grp, "mq_group4") || iequals(grp, "group4")) grp = "Group 4";
     const auto now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
     auto cfg = lineup_store_->ensure_character(srv, conn_->character_name(), cls, grp, now_ms);
     lineup_store_->set_active_scenario(conn_->character_name(), scenario, now_ms);
     combat::apply_lineup_to_profile(cfg, scenario, combat_engine_->mutable_profile());
@@ -4937,7 +5075,8 @@ bool ClientApp::handle_lineup_command(std::string_view action, std::string_view 
         return false;
     }
     const auto now_ms = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
 
     if (action == "apply") {
         const auto sc = combat::parse_lineup_scenario(arg2);
