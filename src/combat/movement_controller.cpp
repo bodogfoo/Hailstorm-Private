@@ -270,35 +270,6 @@ MovementStepResult MovementController::update(CombatState state,
         return force_stop("Outside disengage distance", actions, dry_run, &snapshot);
     }
 
-    case MovementMode::Follow: {
-        if (follow_spawn && follow_spawn->id != 0 && !follow_spawn->dead) {
-            const float fdist = snapshot.me.position.distance_2d(follow_spawn->position);
-            if (fdist > profile.follow_distance) {
-                const float stop_dist = std::max(3.0f, profile.follow_distance * 0.6f);
-                const bool same = (active_command_ == MovementCommandKind::Follow &&
-                                   active_target_id_ == follow_spawn->id &&
-                                   approx_eq(active_param_a_, stop_dist) &&
-                                   snapshot.nav_active);
-                last_decision_ = "Follow " + follow_spawn->name;
-                res.command = MovementCommandKind::Follow;
-                res.decision = last_decision_;
-                if (!same) {
-                    active_command_ = MovementCommandKind::Follow;
-                    active_target_id_ = follow_spawn->id;
-                    active_param_a_ = stop_dist;
-                    if (!dry_run) {
-                        actions.move_follow(follow_spawn->id, stop_dist);
-                    } else {
-                        actions.log_message("movement", "[DRY-RUN] " + last_decision_);
-                    }
-                    res.issued_to_actions = true;
-                }
-                return res;
-            }
-        }
-        return force_stop("Within follow distance", actions, dry_run, &snapshot);
-    }
-
     case MovementMode::AssistRange: {
         if (assist_spawn && assist_spawn->id != 0 && !assist_spawn->dead) {
             const float adist = snapshot.me.position.distance_2d(assist_spawn->position);
@@ -326,6 +297,40 @@ MovementStepResult MovementController::update(CombatState state,
             }
         }
         return force_stop("Within assist range", actions, dry_run, &snapshot);
+    }
+
+    case MovementMode::Follow: {
+        // Melee attackers with Follow mode should still close into melee range during combat
+        // (Follow keeps them trailing the leader out of combat via lines 175-203 above).
+        if (!profile.allow_melee_attack) {
+            if (follow_spawn && follow_spawn->id != 0 && !follow_spawn->dead) {
+                const float fdist = snapshot.me.position.distance_2d(follow_spawn->position);
+                if (fdist > profile.follow_distance) {
+                    const float stop_dist = std::max(3.0f, profile.follow_distance * 0.6f);
+                    const bool same = (active_command_ == MovementCommandKind::Follow &&
+                                       active_target_id_ == follow_spawn->id &&
+                                       approx_eq(active_param_a_, stop_dist) &&
+                                       snapshot.nav_active);
+                    last_decision_ = "Follow " + follow_spawn->name;
+                    res.command = MovementCommandKind::Follow;
+                    res.decision = last_decision_;
+                    if (!same) {
+                        active_command_ = MovementCommandKind::Follow;
+                        active_target_id_ = follow_spawn->id;
+                        active_param_a_ = stop_dist;
+                        if (!dry_run) {
+                            actions.move_follow(follow_spawn->id, stop_dist);
+                        } else {
+                            actions.log_message("movement", "[DRY-RUN] " + last_decision_);
+                        }
+                        res.issued_to_actions = true;
+                    }
+                    return res;
+                }
+            }
+            return force_stop("Within follow distance", actions, dry_run, &snapshot);
+        }
+        [[fallthrough]];
     }
 
     case MovementMode::MeleeRange: {

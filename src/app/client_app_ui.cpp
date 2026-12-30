@@ -336,8 +336,13 @@ void ClientApp::draw_ui(float fps) {
             AbilityView av = ability_view();
             actions_ui_->update(*conn_, ch, av);
             actions_ui_->draw(*conn_, ch, av);
-            for (auto& [text, color] : actions_ui_->take_messages())
+            for (auto& [text, color] : actions_ui_->take_messages()) {
+                if (text.find("You cannot see your target") != std::string::npos ||
+                    text.find("Your target is too far away") != std::string::npos) {
+                    on_cannot_see_target();
+                }
                 game_view_.chat.add(color == 0xd ? ui::ChatChannel::Error : ui::ChatChannel::System, text, 0, color);
+            }
             if (actions_ui_->take_attack_toggle()) {
                 if (conn_->toggle_auto_attack()) face_target();
             }

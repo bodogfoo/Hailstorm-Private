@@ -955,12 +955,15 @@ void ClientApp::tick_combat_controller() {
         shop_.phase != ShopRoutineState::Phase::Idle;
     if (porting_active) return;
 
+    const bool melee_reposition_active =
+        last_melee_reposition_ms_ != 0 && (now_ms - last_melee_reposition_ms_) < 2200 && nav_ && nav_->has_goal();
     const bool combat_or_assist_active =
         conn_->in_combat() || last_combat_snapshot_.has_assist_target ||
         !last_combat_snapshot_.xtarget_haters.empty();
-    if ((epic_walking_corpse_id_ == 0 && epic_auto_loot_opened_corpse_id_ == 0 &&
-         pending_loot_retry_corpse_id_ == 0) ||
-        combat_or_assist_active) {
+    if (!melee_reposition_active &&
+        ((epic_walking_corpse_id_ == 0 && epic_auto_loot_opened_corpse_id_ == 0 &&
+          pending_loot_retry_corpse_id_ == 0) ||
+         combat_or_assist_active)) {
         combat_engine_->tick(last_combat_snapshot_, actions);
     }
     tick_epic_auto_loot(now_ms);
