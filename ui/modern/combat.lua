@@ -272,6 +272,24 @@ local function drawPullingTab(st, s)
       runCmd("pull_radius", pullRadiusInput)
     end
   end
+
+  ui.Spacing()
+  local curPullCount = math.max(1, math.min(5, math.floor((st.pullCount or 1) + 0.5)))
+  ui.Text("Mobs Per Pull:")
+  ui.SameLine()
+  ui.SetNextItemWidth(110 * s)
+  if ui.BeginCombo("##pullCount", tostring(curPullCount) .. (curPullCount == 1 and " mob" or " mobs")) then
+    for n = 1, 5 do
+      local lbl = tostring(n) .. (n == 1 and " mob" or " mobs")
+      if ui.Selectable(lbl .. "##pc" .. tostring(n), curPullCount == n) then
+        runCmd("pull_count", tostring(n))
+      end
+    end
+    ui.EndCombo()
+  end
+  if ui.IsItemHovered() then
+    ui.SetTooltip("Number of monsters to tag before returning to camp in Pull to Camp mode (1-5)")
+  end
 end
 
 local function drawOverviewTab(st, s)

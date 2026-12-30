@@ -1341,6 +1341,17 @@ bool ClientApp::handle_combat_command(std::string_view action, std::string_view 
             return false;
         }
     }
+    if (act == "pull_count" || act == "pullcount") {
+        try {
+            const int v = std::clamp(std::stoi(std::string(arg)), 1, 5);
+            combat_engine_->set_pull_count(v);
+            out_msg = std::format("Mobs per pull = {}", v);
+            return true;
+        } catch (...) {
+            out_msg = "Invalid pull count (1-5)";
+            return false;
+        }
+    }
     if (act == "clear_logs") {
         combat_engine_->clear_logs();
         out_msg = "Combat logs cleared";

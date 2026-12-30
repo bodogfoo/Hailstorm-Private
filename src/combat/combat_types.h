@@ -44,6 +44,46 @@ enum class MovementMode : std::uint8_t {
     DisengageDistance,
 };
 
+enum class PullMode : std::uint8_t {
+    None = 0,
+    FightToTarget,
+    PullToCamp,
+};
+
+inline constexpr std::string_view pull_mode_name(PullMode m) noexcept {
+    switch (m) {
+    case PullMode::None: return "None";
+    case PullMode::FightToTarget: return "FightToTarget";
+    case PullMode::PullToCamp: return "PullToCamp";
+    }
+    return "None";
+}
+
+enum class PullPhase : std::uint8_t {
+    Idle = 0,
+    TravelingToTarget,
+    FightingAdd,
+    EngagingObjective,
+    SearchingCamp,
+    ApproachingPull,
+    ReturningToCamp,
+    FightingAtCamp,
+};
+
+inline constexpr std::string_view pull_phase_name(PullPhase p) noexcept {
+    switch (p) {
+    case PullPhase::Idle: return "Idle";
+    case PullPhase::TravelingToTarget: return "TravelingToTarget";
+    case PullPhase::FightingAdd: return "FightingAdd";
+    case PullPhase::EngagingObjective: return "EngagingObjective";
+    case PullPhase::SearchingCamp: return "SearchingCamp";
+    case PullPhase::ApproachingPull: return "ApproachingPull";
+    case PullPhase::ReturningToCamp: return "ReturningToCamp";
+    case PullPhase::FightingAtCamp: return "FightingAtCamp";
+    }
+    return "Idle";
+}
+
 inline constexpr std::string_view movement_mode_name(MovementMode m) noexcept {
     switch (m) {
     case MovementMode::None: return "None";
@@ -328,6 +368,8 @@ struct CombatProfile {
     float ranged_min_range = 25.0f;
     float ranged_max_range = 135.0f;
     float disengage_distance = 180.0f;
+    float pull_radius = 150.0f;
+    int pull_count = 1;
     bool melee_behind = false;
     bool pause_on_manual_move = true;
     std::uint64_t manual_override_cooldown_ms = 3500;
@@ -445,6 +487,19 @@ struct CombatStatusSnapshot {
     std::string last_cast;
     std::string last_movement_decision;
 
+    PullMode pull_mode = PullMode::None;
+    PullPhase pull_phase = PullPhase::Idle;
+    bool pull_active = false;
+    std::uint32_t fight_to_target_id = 0;
+    std::string fight_to_target_name;
+    bool has_camp = false;
+    Vec3 camp_pos{};
+    std::uint32_t pull_target_id = 0;
+    std::string pull_target_name;
+    float pull_radius = 150.0f;
+    int pull_count = 1;
+    std::string pull_status;
+
     LoadoutAudit loadout_audit{};
     std::vector<TransitionLogEntry> transitions;
     std::vector<ActionLogEntry> actions;
@@ -469,6 +524,14 @@ public:
     virtual void move_to_range(std::uint32_t target_id, float min_range, float max_range) = 0;
     virtual void move_melee(std::uint32_t target_id, float distance, bool behind) = 0;
     virtual void move_disengage(const Vec3& target_pos, float disengage_distance) = 0;
+    virtual std::string move_to_spawn(std::uint32_t target_id, float distance) {
+        (void)target_id; (void)distance;
+        return {};
+    }
+    virtual std::string move_to_point(const Vec3& pos, float distance, std::string_view label) {
+        (void)pos; (void)distance; (void)label;
+        return {};
+    }
     virtual void stop_movement(std::string_view reason) = 0;
 
     virtual void log_message(std::string_view category, std::string_view message) = 0;

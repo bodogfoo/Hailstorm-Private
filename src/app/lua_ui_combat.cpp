@@ -139,6 +139,7 @@ int CombatStatus(lua_State* L) {
     set_int(L, "pullTargetId", static_cast<lua_Integer>(st.pull_target_id));
     set_str(L, "pullTargetName", st.pull_target_name);
     set_num(L, "pullRadius", st.pull_radius);
+    set_int(L, "pullCount", st.pull_count);
     set_str(L, "pullStatus", st.pull_status);
 
     // Loadout audit slots

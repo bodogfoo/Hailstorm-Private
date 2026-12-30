@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "combat/combat_types.h"
 #include "combat/diagnostics.h"
@@ -54,6 +55,7 @@ public:
     void set_camp_position(const Vec3& pos);
     void clear_camp_position();
     void set_pull_radius(float radius);
+    void set_pull_count(int count);
 
     void request_rememorize();
     void clear_logs();
@@ -151,6 +153,7 @@ private:
     Vec3 camp_pos_{};
     std::uint32_t pull_target_id_ = 0;
     std::string pull_target_name_;
+    std::unordered_set<std::uint32_t> pull_tagged_ids_;
     std::uint32_t pull_nav_target_id_ = 0;
     bool pull_nav_to_camp_ = false;
     std::string pull_status_;

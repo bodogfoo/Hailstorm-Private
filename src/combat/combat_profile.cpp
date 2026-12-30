@@ -154,6 +154,7 @@ void apply_ini_to_profile(const IniFile& ini, CombatProfile& p, bool override_mo
     if (auto v = get_str("Movement", "manual_override_cooldown_ms")) p.manual_override_cooldown_ms = parse_u64_val(*v, p.manual_override_cooldown_ms);
 
     if (auto v = get_str("Pull", "pull_radius")) p.pull_radius = std::clamp(parse_float_val(*v, p.pull_radius), 15.0f, 1000.0f);
+    if (auto v = get_str("Pull", "pull_count")) p.pull_count = std::clamp(parse_int_val(*v, p.pull_count), 1, 5);
 
     if (auto v = get_str("Safety", "retreat_hp_pct")) p.retreat_hp_pct = std::clamp(parse_int_val(*v, p.retreat_hp_pct), 0, 95);
     if (auto v = get_str("Safety", "retreat_distance")) p.retreat_distance = std::max(5.0f, parse_float_val(*v, p.retreat_distance));
@@ -1214,6 +1215,7 @@ bool save_combat_profile(const CombatProfile& profile, const fs::path& path, std
     ini.set("Movement", "manual_override_cooldown_ms", std::to_string(profile.manual_override_cooldown_ms));
 
     ini.set("Pull", "pull_radius", format_float(profile.pull_radius));
+    ini.set_int("Pull", "pull_count", std::clamp(profile.pull_count, 1, 5));
 
     ini.set_int("Safety", "retreat_hp_pct", profile.retreat_hp_pct);
     ini.set("Safety", "retreat_distance", format_float(profile.retreat_distance));

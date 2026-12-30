@@ -1619,6 +1619,7 @@ void CombatEngine::clear_pull_runtime(bool clear_camp) {
     fight_to_target_name_.clear();
     pull_target_id_ = 0;
     pull_target_name_.clear();
+    pull_tagged_ids_.clear();
     pull_nav_target_id_ = 0;
     pull_nav_to_camp_ = false;
     pull_status_.clear();
@@ -1637,6 +1638,7 @@ void CombatEngine::set_pull_mode(PullMode mode) {
     pull_phase_ = PullPhase::Idle;
     pull_target_id_ = 0;
     pull_target_name_.clear();
+    pull_tagged_ids_.clear();
     pull_nav_target_id_ = 0;
     pull_nav_to_camp_ = false;
     pull_status_ = std::string("Pull mode: ") + std::string(pull_mode_name(mode));
@@ -1684,6 +1686,7 @@ bool CombatEngine::start_fight_to_target(std::uint32_t spawn_id, std::string tar
     fight_to_target_name_ = std::move(target_name);
     pull_target_id_ = 0;
     pull_target_name_.clear();
+    pull_tagged_ids_.clear();
     pull_nav_target_id_ = 0;
     pull_nav_to_camp_ = false;
     pull_status_ = "Fighting to " + fight_to_target_name_;
@@ -1710,6 +1713,7 @@ bool CombatEngine::start_pull_to_camp(const Vec3* camp_pos_if_unset) {
     fight_to_target_name_.clear();
     pull_target_id_ = 0;
     pull_target_name_.clear();
+    pull_tagged_ids_.clear();
     pull_nav_target_id_ = 0;
     pull_nav_to_camp_ = false;
     pull_status_ = "Pull to Camp active";
@@ -1726,6 +1730,7 @@ void CombatEngine::stop_pulling(ICombatActions* actions, std::string_view reason
     pull_phase_ = PullPhase::Idle;
     pull_target_id_ = 0;
     pull_target_name_.clear();
+    pull_tagged_ids_.clear();
     pull_nav_target_id_ = 0;
     pull_nav_to_camp_ = false;
     pull_status_ = std::string(reason);
@@ -1757,6 +1762,13 @@ void CombatEngine::set_pull_radius(float radius) {
                   nullptr);
 }
 
+void CombatEngine::set_pull_count(int count) {
+    profile_.pull_count = std::clamp(count, 1, 5);
+    append_action(last_tick_ms_, profile_.dry_run, "pull",
+                  "Mobs per pull set to " + std::to_string(profile_.pull_count),
+                  nullptr);
+}
+
 const SpawnSnapshot* CombatEngine::find_nearest_xtarget_hater(const CombatSnapshot& snapshot,
                                                               const Vec3& ref_pos) const {
     const SpawnSnapshot* best = nullptr;
@@ -1784,6 +1796,13 @@ const SpawnSnapshot* CombatEngine::find_next_camp_pull_target(const CombatSnapsh
     float best_dist = std::numeric_limits<float>::max();
     for (const auto& s : snapshot.spawns) {
         if (!s.is_npc || s.is_corpse || s.dead || !s.targetable || s.is_pet || s.is_mercenary) {
+            continue;
+        }
+        if (pull_tagged_ids_.contains(s.id)) {
+            continue;
+        }
+        if (std::find(snapshot.xtarget_haters.begin(), snapshot.xtarget_haters.end(), s.id) !=
+            snapshot.xtarget_haters.end()) {
             continue;
         }
         const float camp_dist = camp_pos_.distance_2d(s.position);
@@ -1922,6 +1941,7 @@ bool CombatEngine::update_pulling(const CombatSnapshot& snapshot,
                 return true;
             }
             pull_nav_to_camp_ = false;
+            pull_tagged_ids_.clear();
             if (!profile_.dry_run) {
                 actions.stop_movement("Arrived at camp");
             }
@@ -1938,21 +1958,39 @@ bool CombatEngine::update_pulling(const CombatSnapshot& snapshot,
             }
         }
 
+        const int desired_pull_count = std::clamp(profile_.pull_count, 1, 5);
+        // Prune dead/despawned entries from pull_tagged_ids_.
+        for (auto it = pull_tagged_ids_.begin(); it != pull_tagged_ids_.end();) {
+            const SpawnSnapshot* sp = find_spawn_by_id(snapshot, *it);
+            if (!sp || sp->dead || sp->is_corpse) it = pull_tagged_ids_.erase(it);
+            else ++it;
+        }
+        const int tagged_now =
+            static_cast<int>(std::max(pull_tagged_ids_.size(), snapshot.xtarget_haters.size()));
+
         if (const SpawnSnapshot* hater = find_nearest_xtarget_hater(snapshot, camp_pos_)) {
-            if (dist_to_camp > kCampArrivalDist * 1.5f) {
-                stop_offensive_actions(&snapshot, actions, "Pulling aggro back to camp");
-                pull_phase_ = PullPhase::ReturningToCamp;
-                pull_status_ = "Pulling " + hater->name + " back to camp";
-                idle_reason_ = pull_status_;
-                issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
-                return true;
+            const bool gathering_more =
+                (pull_phase_ != PullPhase::ReturningToCamp &&
+                 pull_phase_ != PullPhase::FightingAtCamp &&
+                 tagged_now < desired_pull_count &&
+                 (pull_target_id_ != 0 || find_next_camp_pull_target(snapshot) != nullptr));
+            if (!gathering_more) {
+                if (dist_to_camp > kCampArrivalDist * 1.5f) {
+                    stop_offensive_actions(&snapshot, actions, "Pulling aggro back to camp");
+                    pull_phase_ = PullPhase::ReturningToCamp;
+                    pull_status_ = "Pulling " + std::to_string(tagged_now) + " mob(s) back to camp";
+                    idle_reason_ = pull_status_;
+                    issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
+                    return true;
+                }
+                pull_nav_target_id_ = 0;
+                pull_nav_to_camp_ = false;
+                pull_tagged_ids_.clear();
+                pull_phase_ = PullPhase::FightingAtCamp;
+                pull_status_ = "Fighting at camp: " + hater->name;
+                out_hostile = hater;
+                return false;
             }
-            pull_nav_target_id_ = 0;
-            pull_nav_to_camp_ = false;
-            pull_phase_ = PullPhase::FightingAtCamp;
-            pull_status_ = "Fighting at camp: " + hater->name;
-            out_hostile = hater;
-            return false;
         }
 
         if (pull_target_id_ != 0) {
@@ -1992,8 +2030,28 @@ bool CombatEngine::update_pulling(const CombatSnapshot& snapshot,
                         actions.set_auto_attack(true);
                     }
                 }
+                pull_tagged_ids_.insert(pt->id);
+                const std::string tagged_name = pt->name;
+                pull_target_id_ = 0;
+                pull_target_name_.clear();
+                const int now_tagged =
+                    static_cast<int>(std::max(pull_tagged_ids_.size(), snapshot.xtarget_haters.size()));
+                if (now_tagged < desired_pull_count) {
+                    if (const SpawnSnapshot* next = find_next_camp_pull_target(snapshot)) {
+                        stop_offensive_actions(&snapshot, actions, "Tagging next pull target");
+                        pull_target_id_ = next->id;
+                        pull_target_name_ = next->name;
+                        pull_phase_ = PullPhase::ApproachingPull;
+                        pull_status_ = "Tagged " + tagged_name + " (" + std::to_string(now_tagged) + "/" +
+                                       std::to_string(desired_pull_count) + "); tagging " + next->name;
+                        append_action(snapshot.now_ms, profile_.dry_run, "pull", pull_status_, &actions);
+                        issue_nav_spawn(next->id, std::max(4.0f, melee_attack_reach(snapshot, profile_) * 0.8f));
+                        return true;
+                    }
+                }
                 pull_phase_ = PullPhase::ReturningToCamp;
-                pull_status_ = "Tagged " + pt->name + "; returning to camp";
+                pull_status_ = "Tagged " + tagged_name + " (" + std::to_string(now_tagged) + "/" +
+                               std::to_string(desired_pull_count) + "); returning to camp";
                 append_action(snapshot.now_ms, profile_.dry_run, "pull", pull_status_, &actions);
                 if (dist_to_camp > kCampArrivalDist) {
                     issue_nav_camp(kCampArrivalDist * 0.6f, "Pull to Camp: returning");
@@ -2073,6 +2131,7 @@ CombatStatusSnapshot CombatEngine::status_snapshot(const CombatSnapshot* latest_
     out.pull_target_id = pull_target_id_;
     out.pull_target_name = pull_target_name_;
     out.pull_radius = profile_.pull_radius;
+    out.pull_count = std::clamp(profile_.pull_count, 1, 5);
     out.pull_status = pull_status_;
     out.loadout_audit = last_audit_;
     out.loadout_audit.failed_memorizations.assign(failed_memorizations_.begin(), failed_memorizations_.end());
