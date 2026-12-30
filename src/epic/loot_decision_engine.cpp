@@ -104,6 +104,9 @@ bool is_gem_or_diamond(const net::Item& item) {
     for (char& ch : low) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
+    if (low.find("glowing black stone") != std::string::npos) {
+        return false; // Casters' Guild quest item — never treat as vendor gem
+    }
     static constexpr const char* kGemKeywords[] = {
         "diamond",  "ruby",       "sapphire",   "emerald",  "opal",      "jacinth",
         "peridot",  "pearl",      "amber",      "bloodstone", "carnelian", "jasper",
@@ -124,6 +127,9 @@ bool is_lootable_chest(const net::Item& item) {
     std::string low(item.name);
     for (char& ch : low) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    if (low.find("king's chest") != std::string::npos || low.find("kings chest") != std::string::npos) {
+        return false; // Casters'/Fighters' Guild quest item — never treat as vendor chest
     }
     auto has_word = [&](std::string_view word) {
         std::size_t pos = 0;

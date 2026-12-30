@@ -2888,8 +2888,59 @@ void ClientApp::evaluate_epic_loot_session() {
         return out;
     };
 
+    // Master Looter mode: quest items (Epic + Casters'/Fighters' Guild) + gems only (no gear upgrades for now).
+    constexpr bool kQuestAndGemsOnly = true;
+    constexpr std::string_view kMasterLooter = "Dunos";
+    const bool i_am_master_looter = iequals(ctx.looter_character, kMasterLooter);
+    bool master_looter_in_zone = i_am_master_looter;
+    if (!master_looter_in_zone && bus_.connected()) {
+        for (const auto& p : ctx.peers) {
+            if (p.online && p.in_same_zone && iequals(p.character, kMasterLooter)) {
+                master_looter_in_zone = true;
+                break;
+            }
+        }
+    }
+    const bool can_loot_gems = i_am_master_looter || !master_looter_in_zone;
+
+    const auto all_profiles = epic_manager_->profiles_snapshot();
+    auto is_peer_online_in_zone = [&](std::string_view ch_name) -> bool {
+        if (iequals(ch_name, ctx.looter_character)) return true;
+        for (const auto& p : ctx.peers) {
+            if (p.online && p.in_same_zone && iequals(p.character, ch_name)) return true;
+        }
+        return false;
+    };
+    auto count_in_my_inventory = [&](std::string_view item_name) -> int {
+        int count = 0;
+        for (const auto& [k, inv_it] : conn_->inventory().items()) {
+            (void)k;
+            if (iequals(inv_it.name, item_name)) {
+                count += static_cast<int>(std::max<std::uint32_t>(1, inv_it.stack_count));
+            }
+            for (const auto& b : inv_it.contents) {
+                if (iequals(b.item.name, item_name)) {
+                    count += static_cast<int>(std::max<std::uint32_t>(1, b.item.stack_count));
+                }
+            }
+        }
+        return count;
+    };
+    auto is_lore_owned = [&](const net::Item& it) -> bool {
+        if (!it.is_lore()) return false;
+        for (const auto& [k, inv_it] : conn_->inventory().items()) {
+            (void)k;
+            if (inv_it.id == it.id) return true;
+            for (const auto& b : inv_it.contents) {
+                if (b.item.id == it.id) return true;
+            }
+        }
+        return false;
+    };
+
     std::vector<std::int16_t> slots_to_loot;
     std::unordered_set<std::uint32_t> planned_epic_ids;
+    std::unordered_map<std::string, int> planned_guild_self_qty;
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
@@ -2909,12 +2960,76 @@ void ClientApp::evaluate_epic_loot_session() {
         if (should_loot && item.id != 0) {
             planned_epic_ids.insert(item.id);
         }
-        if (!should_loot && !epic_manager_->policy().dry_run) {
-            const bool lore_owned = item.is_lore() && std::any_of(
-                conn_->inventory().items().begin(), conn_->inventory().items().end(),
-                [&](const auto& kv) { return kv.second.id == item.id; });
+
+        // Check Casters' Guild & Fighters' Guild quest item needs BEFORE gems/chests (e.g. King's Chest, A Glowing Black Stone).
+        bool handled_by_guild_quest = false;
+        if (!should_loot && !epic_manager_->policy().dry_run && !item.name.empty()) {
+            const bool lore_owned = is_lore_owned(item);
+            // 1. Does the local character need this item for an active Casters'/Fighters' Guild task?
             if (!lore_owned) {
-                if (epic::is_gem_or_diamond(item)) {
+                for (const auto& prof : all_profiles) {
+                    if (!iequals(prof.character, ctx.looter_character)) continue;
+                    for (const auto& gq : prof.guild_quests) {
+                        if (!iequals(gq.state, "In Progress")) continue;
+                        for (const auto& obj : gq.objectives) {
+                            if (obj.done || obj.done_count >= obj.goal_count) continue;
+                            if (!iequals(obj.item_name, item.name)) continue;
+                            const int have_inv = count_in_my_inventory(item.name);
+                            const int planned = planned_guild_self_qty[item.name];
+                            if (obj.done_count + have_inv + planned < obj.goal_count) {
+                                should_loot = true;
+                                handled_by_guild_quest = true;
+                                planned_guild_self_qty[item.name] = planned + 1;
+                                final_outcome = epic::LootDecisionOutcome::LootForCharacter;
+                                final_recipient = ctx.looter_character;
+                                final_reason = std::format("Guild Quest ({}): need {} ({}/{})",
+                                                           gq.guild_type, item.name, obj.done_count, obj.goal_count);
+                                epic_manager_->update_last_diagnostic(ctx.looter_character, item.id,
+                                                                      final_outcome, final_recipient, final_reason);
+                                log::info("[epic_loot] char={} item_id={} item=\"{}\" decision=\"{}\"",
+                                          ctx.looter_character, item.id, item.name, final_reason);
+                                break;
+                            }
+                        }
+                        if (handled_by_guild_quest) break;
+                    }
+                    break;
+                }
+            }
+            // 2. Otherwise, does another online in-zone raid member need it for Casters'/Fighters' Guild?
+            if (!handled_by_guild_quest && !should_loot &&
+                final_outcome != epic::LootDecisionOutcome::LootForAnotherCharacter) {
+                for (const auto& prof : all_profiles) {
+                    if (iequals(prof.character, ctx.looter_character)) continue;
+                    if (!is_peer_online_in_zone(prof.character)) continue;
+                    for (const auto& gq : prof.guild_quests) {
+                        if (!iequals(gq.state, "In Progress")) continue;
+                        for (const auto& obj : gq.objectives) {
+                            if (obj.done || obj.done_count >= obj.goal_count) continue;
+                            if (!iequals(obj.item_name, item.name)) continue;
+                            handled_by_guild_quest = true;
+                            final_outcome = epic::LootDecisionOutcome::LootForAnotherCharacter;
+                            final_recipient = prof.character;
+                            final_reason = std::format("Guild Quest ({}): {} needs {} ({}/{})",
+                                                       gq.guild_type, prof.character, item.name,
+                                                       obj.done_count, obj.goal_count);
+                            epic_manager_->update_last_diagnostic(ctx.looter_character, item.id,
+                                                                  final_outcome, final_recipient, final_reason);
+                            log::info("[epic_loot] char={} item_id={} item=\"{}\" decision=\"{}\"",
+                                      ctx.looter_character, item.id, item.name, final_reason);
+                            break;
+                        }
+                        if (handled_by_guild_quest) break;
+                    }
+                    if (handled_by_guild_quest) break;
+                }
+            }
+        }
+
+        if (!should_loot && !handled_by_guild_quest && !epic_manager_->policy().dry_run) {
+            const bool lore_owned = is_lore_owned(item);
+            if (!lore_owned) {
+                if (can_loot_gems && epic::is_gem_or_diamond(item)) {
                     should_loot = true;
                     final_outcome = epic::LootDecisionOutcome::LootForCharacter;
                     final_recipient = ctx.looter_character;
@@ -2923,7 +3038,7 @@ void ClientApp::evaluate_epic_loot_session() {
                                                           final_outcome, final_recipient, final_reason);
                     log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot gem/diamond\"",
                               ctx.looter_character, ctx.looter_class, item.id, item.name);
-                } else if (epic::is_lootable_chest(item)) {
+                } else if (!kQuestAndGemsOnly && can_loot_gems && epic::is_lootable_chest(item)) {
                     should_loot = true;
                     final_outcome = epic::LootDecisionOutcome::LootForCharacter;
                     final_recipient = ctx.looter_character;
@@ -2932,7 +3047,7 @@ void ClientApp::evaluate_epic_loot_session() {
                                                           final_outcome, final_recipient, final_reason);
                     log::info("[epic_loot] char={} class={} item_id={} item=\"{}\" decision=\"Loot chest\"",
                               ctx.looter_character, ctx.looter_class, item.id, item.name);
-                } else if (item.equip_slots != 0 && me_char != nullptr) {
+                } else if (!kQuestAndGemsOnly && item.equip_slots != 0 && me_char != nullptr) {
                     if (auto cmp = game::compare_item(*me_char, item, cmp_opts, cmp_scratch);
                         cmp && cmp->usable && !cmp->slots.empty()) {
                         const auto& best = cmp->slots.front();
@@ -2980,7 +3095,7 @@ void ClientApp::evaluate_epic_loot_session() {
             if (!already_queued) {
                 pending_epic_handoffs_.emplace_back(sess->corpse_id, final_recipient);
             }
-        } else if (item.equip_slots != 0 && !item.is_bag() && item.no_rent != 0 &&
+        } else if (!kQuestAndGemsOnly && item.equip_slots != 0 && !item.is_bag() && item.no_rent != 0 &&
                    !epic_manager_->policy().dry_run && bus_.connected()) {
             // Master Looter gear-upgrade auction: broadcast item stats to raid peers so they evaluate
             // in-memory without walking to or opening the corpse; highest upgrade bidder gets handed off.
