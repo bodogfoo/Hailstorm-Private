@@ -1141,8 +1141,18 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
             if (plan.allowed && !plan.slots_to_memorize.empty()) {
                 movement_.force_stop("Memorizing loadout", actions, profile_.dry_run, nullptr);
+                // Bards (and casters) cannot memorize while casting/singing or standing — stop song & sit first,
+                // then let the next tick send the memorize request once sitting & not casting.
+                if (snapshot.casting && !profile_.dry_run) {
+                    actions.stop_cast();
+                    if (!snapshot.sitting) actions.set_stand_state(false);
+                    last_rememorize_attempt_ms_ = 0; // retry immediately on next tick
+                    return;
+                }
                 if (!snapshot.sitting && !profile_.dry_run) {
                     actions.set_stand_state(false);
+                    last_rememorize_attempt_ms_ = 0; // retry immediately once seated
+                    return;
                 }
                 if (plan.use_batch_set) {
                     std::vector<std::pair<int, std::uint32_t>> batch;
