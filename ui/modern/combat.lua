@@ -963,7 +963,7 @@ local function drawWhoNeedsWhatTab(s)
   local vOnly, chOnly = ui.Checkbox("Still Needed Only##wnwOnly", whoNeedsOnlyMissing)
   if chOnly then whoNeedsOnlyMissing = vOnly end
 
-  local epState = (API.epic and API.epic.State and API.epic.State()) or {}
+  local epState = (API.epic and API.epic.Status and API.epic.Status()) or {}
   local profiles = epState.profiles or {}
 
   local byItem = {}
