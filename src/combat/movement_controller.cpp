@@ -176,9 +176,10 @@ MovementStepResult MovementController::update(CombatState state,
             !follow_spawn->dead) {
             const float dist = snapshot.me.position.distance_2d(follow_spawn->position);
             if (dist > profile.follow_distance) {
+                const float stop_dist = std::max(3.0f, profile.follow_distance * 0.6f);
                 const bool same = (active_command_ == MovementCommandKind::Follow &&
                                    active_target_id_ == follow_spawn->id &&
-                                   approx_eq(active_param_a_, profile.follow_distance) &&
+                                   approx_eq(active_param_a_, stop_dist) &&
                                    snapshot.nav_active);
                 last_decision_ = "Follow " + follow_spawn->name + " (dist " +
                                  std::to_string(static_cast<int>(dist)) + ")";
@@ -187,11 +188,11 @@ MovementStepResult MovementController::update(CombatState state,
                 if (!same) {
                     active_command_ = MovementCommandKind::Follow;
                     active_target_id_ = follow_spawn->id;
-                    active_param_a_ = profile.follow_distance;
+                    active_param_a_ = stop_dist;
                     active_param_b_ = 0.0f;
                     active_behind_ = false;
                     if (!dry_run) {
-                        actions.move_follow(follow_spawn->id, profile.follow_distance);
+                        actions.move_follow(follow_spawn->id, stop_dist);
                     } else {
                         actions.log_message("movement", "[DRY-RUN] " + last_decision_);
                     }
@@ -273,9 +274,10 @@ MovementStepResult MovementController::update(CombatState state,
         if (follow_spawn && follow_spawn->id != 0 && !follow_spawn->dead) {
             const float fdist = snapshot.me.position.distance_2d(follow_spawn->position);
             if (fdist > profile.follow_distance) {
+                const float stop_dist = std::max(3.0f, profile.follow_distance * 0.6f);
                 const bool same = (active_command_ == MovementCommandKind::Follow &&
                                    active_target_id_ == follow_spawn->id &&
-                                   approx_eq(active_param_a_, profile.follow_distance) &&
+                                   approx_eq(active_param_a_, stop_dist) &&
                                    snapshot.nav_active);
                 last_decision_ = "Follow " + follow_spawn->name;
                 res.command = MovementCommandKind::Follow;
@@ -283,9 +285,9 @@ MovementStepResult MovementController::update(CombatState state,
                 if (!same) {
                     active_command_ = MovementCommandKind::Follow;
                     active_target_id_ = follow_spawn->id;
-                    active_param_a_ = profile.follow_distance;
+                    active_param_a_ = stop_dist;
                     if (!dry_run) {
-                        actions.move_follow(follow_spawn->id, profile.follow_distance);
+                        actions.move_follow(follow_spawn->id, stop_dist);
                     } else {
                         actions.log_message("movement", "[DRY-RUN] " + last_decision_);
                     }

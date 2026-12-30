@@ -1041,8 +1041,8 @@ CombatProfile make_brd_profile() {
 
     p.assist_target = "main_assist";
     p.follow_target = "main_tank";
-    p.follow_distance = 15.0f;
-    p.movement_mode = MovementMode::Follow;
+    p.follow_distance = 12.0f;
+    p.movement_mode = MovementMode::MeleeRange;
     p.assist_range = 85.0f;
     p.melee_range = 12.0f;
     p.disengage_distance = 140.0f;

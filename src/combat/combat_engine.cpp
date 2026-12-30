@@ -1129,7 +1129,11 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
                                         (last_audit_.any_missing || (profile_.auto_loadout && last_audit_.any_manual_conflict)) &&
                                         (last_rememorize_attempt_ms_ == 0 ||
                                          snapshot.now_ms - last_rememorize_attempt_ms_ >= 2000ULL));
-        if (should_check_memo) {
+        const bool leader_too_far_to_sit =
+            (!rememorize_requested_ && !profile_.follow_target.empty() && follow_spawn && follow_spawn->id != 0 &&
+             !follow_spawn->dead &&
+             snapshot.me.position.distance_2d(follow_spawn->position) > profile_.follow_distance + 15.0f);
+        if (should_check_memo && !leader_too_far_to_sit) {
             const RememorizePlan plan = plan_rememorize(snapshot, profile_, last_audit_, rememorize_requested_);
             const bool was_manual_req = rememorize_requested_;
             rememorize_requested_ = false;
