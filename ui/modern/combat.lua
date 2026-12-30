@@ -939,6 +939,134 @@ local function drawLootDecisionsTab(s)
   end
 end
 
+local whoNeedsOnlyMissing = true
+
+local EPIC_15_DROPS = {
+  { id = 99701, label = "Page 1",        boss = "Gem Cutter",            zone = "potimea" },
+  { id = 99702, label = "Page 2",        boss = "S",                     zone = "potimea" },
+  { id = 99703, label = "Page 3",        boss = "Lockjaw's Big Brother", zone = "potimea" },
+  { id = 99704, label = "Page 4",        boss = "Stampy",                zone = "potimea" },
+  { id = 99705, label = "Page 5",        boss = "Eight Eyes",            zone = "potimea" },
+  { id = 99706, label = "Page 6",        boss = "Silver Knight",         zone = "potimea" },
+  { id = 99707, label = "Page 7",        boss = "Warlord Statue",        zone = "potimea" },
+  { id = 99708, label = "Page 8",        boss = "Jinny",                 zone = "potimea" },
+  { id = 99709, label = "Page 9",        boss = "The Eternal",           zone = "potimea" },
+  { id = 99710, label = "Page 10",       boss = "Dragon Slave",          zone = "potimea" },
+  { id = 99700, label = "Epic 1.5 Book", boss = "Terrorantula",          zone = "sro"     },
+}
+
+local function drawWhoNeedsWhatTab(s)
+  if ui.SmallButton("Scan & Reconcile All##wnwScan") then
+    if API.epic and API.epic.Do then API.epic.Do("scan_all") end
+  end
+  ui.SameLine()
+  local vOnly, chOnly = ui.Checkbox("Still Needed Only##wnwOnly", whoNeedsOnlyMissing)
+  if chOnly then whoNeedsOnlyMissing = vOnly end
+
+  local epState = (API.epic and API.epic.State and API.epic.State()) or {}
+  local profiles = epState.profiles or {}
+
+  local byItem = {}
+  for _, d in ipairs(EPIC_15_DROPS) do byItem[d.id] = {} end
+  local byChar = {}
+  local completedCount = 0
+
+  for _, p in ipairs(profiles) do
+    if p.hasCompletedEpic then
+      completedCount = completedCount + 1
+    else
+      local missingList = {}
+      local ownedPages = 0
+      local hasBook = false
+      for _, it in ipairs(p.requiredItems or {}) do
+        local iid = it.itemId or 0
+        if iid == 99700 then
+          if (it.ownedQty or 0) > 0 then hasBook = true end
+        elseif iid >= 99701 and iid <= 99710 then
+          if (it.ownedQty or 0) > 0 then ownedPages = ownedPages + 1 end
+        end
+        if (it.missingQty or 0) > 0 and byItem[iid] then
+          byItem[iid][#byItem[iid] + 1] = p.character or "?"
+          missingList[#missingList + 1] = (iid == 99700) and "Book" or (it.itemName or "?")
+        end
+      end
+      if #missingList > 0 then
+        byChar[#byChar + 1] = {
+          character = p.character or "?",
+          classShort = p.classShort or "?",
+          hasBook = hasBook,
+          ownedPages = ownedPages,
+          missingText = table.concat(missingList, ", "),
+        }
+      end
+    end
+  end
+
+  table.sort(byChar, function(a, b) return a.character < b.character end)
+  for _, list in pairs(byItem) do table.sort(list) end
+
+  ui.SameLine()
+  colored(C.muted, string.format("%d needing Epic 1.5 | %d completed", #byChar, completedCount))
+  ui.Separator()
+
+  local tflags = ui.TableFlags.RowBg | ui.TableFlags.BordersInnerV | ui.TableFlags.ScrollY | ui.TableFlags.SizingStretchProp
+  colored(C.accent, "By Page / Monster")
+  if ui.BeginTable("##wnwByItem", 5, tflags, 0, 175 * s) then
+    ui.TableSetupColumn("Item", ui.TableColumnFlags.WidthFixed, 92 * s)
+    ui.TableSetupColumn("Monster / Boss", ui.TableColumnFlags.WidthFixed, 148 * s)
+    ui.TableSetupColumn("Zone", ui.TableColumnFlags.WidthFixed, 58 * s)
+    ui.TableSetupColumn("Need", ui.TableColumnFlags.WidthFixed, 38 * s)
+    ui.TableSetupColumn("Characters Who Need It", ui.TableColumnFlags.WidthStretch, 1.5)
+    ui.TableHeadersRow()
+    for _, d in ipairs(EPIC_15_DROPS) do
+      local list = byItem[d.id] or {}
+      if (not whoNeedsOnlyMissing) or #list > 0 then
+        ui.TableNextRow()
+        ui.TableNextColumn()
+        colored(#list > 0 and C.gold or C.good, d.label)
+        ui.TableNextColumn()
+        colored(C.text, d.boss)
+        ui.TableNextColumn()
+        colored(C.muted, d.zone)
+        ui.TableNextColumn()
+        colored(#list > 0 and C.gold or C.good, tostring(#list))
+        ui.TableNextColumn()
+        if #list > 0 then
+          colored(C.text, table.concat(list, ", "))
+        else
+          colored(C.good, "Done (all complete)")
+        end
+      end
+    end
+    ui.EndTable()
+  end
+
+  ui.Spacing()
+  colored(C.accent, "By Character")
+  if ui.BeginTable("##wnwByChar", 5, tflags, 0, 0) then
+    ui.TableSetupColumn("Character", ui.TableColumnFlags.WidthFixed, 110 * s)
+    ui.TableSetupColumn("Cls", ui.TableColumnFlags.WidthFixed, 36 * s)
+    ui.TableSetupColumn("Book", ui.TableColumnFlags.WidthFixed, 44 * s)
+    ui.TableSetupColumn("Pages", ui.TableColumnFlags.WidthFixed, 48 * s)
+    ui.TableSetupColumn("Still Needs", ui.TableColumnFlags.WidthStretch, 1.5)
+    ui.TableHeadersRow()
+    for _, c in ipairs(byChar) do
+      ui.TableNextRow()
+      ui.TableNextColumn()
+      colored(C.text, c.character)
+      ui.TableNextColumn()
+      colored(C.muted, c.classShort)
+      ui.TableNextColumn()
+      colored(c.hasBook and C.good or C.danger, c.hasBook and "Yes" or "NO")
+      ui.TableNextColumn()
+      colored(C.text, string.format("%d/10", c.ownedPages))
+      ui.TableNextColumn()
+      colored(C.gold, c.missingText)
+    end
+    ui.EndTable()
+  end
+end
+
 local function drawWindow(x, y, w, h, s)
   local st = API.combat.Status()
   if not st or not st.available then
@@ -1102,6 +1230,10 @@ local function drawWindow(x, y, w, h, s)
     end
     if ui.BeginTabItem("Loot Decisions") then
       drawLootDecisionsTab(s)
+      ui.EndTabItem()
+    end
+    if ui.BeginTabItem("Who Needs What") then
+      drawWhoNeedsWhatTab(s)
       ui.EndTabItem()
     end
     if ui.BeginTabItem("Special Functions") then
