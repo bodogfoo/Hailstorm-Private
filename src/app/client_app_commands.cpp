@@ -2886,6 +2886,7 @@ void ClientApp::evaluate_epic_loot_session() {
     };
 
     std::vector<std::int16_t> slots_to_loot;
+    std::unordered_set<std::uint32_t> planned_epic_ids;
     for (const auto& [slot, item] : sess->items) {
         const auto cand = epic::candidate_from_net_item(sess->corpse_id, slot, item);
         const auto dec = epic_manager_->evaluate_loot(cand, ctx, true);
@@ -2895,6 +2896,16 @@ void ClientApp::evaluate_epic_loot_session() {
         bool should_loot = !dec.dry_run &&
             (dec.outcome == epic::LootDecisionOutcome::LootForCharacter ||
              (dec.outcome == epic::LootDecisionOutcome::LootAndAssignLater && !dec.requires_confirmation));
+        // Never loot duplicate copies of the same epic item/page on the same corpse (leave extras for other toons).
+        if (should_loot && item.id != 0 && planned_epic_ids.contains(item.id)) {
+            should_loot = false;
+            final_outcome = epic::LootDecisionOutcome::LeaveBecauseUnnecessary;
+            final_recipient.clear();
+            final_reason = "Already looting 1 copy of this epic item from this corpse";
+        }
+        if (should_loot && item.id != 0) {
+            planned_epic_ids.insert(item.id);
+        }
         if (!should_loot && !epic_manager_->policy().dry_run) {
             const bool lore_owned = item.is_lore() && std::any_of(
                 conn_->inventory().items().begin(), conn_->inventory().items().end(),
@@ -3842,13 +3853,38 @@ void ClientApp::tick_arrange_epic_book(std::uint64_t now_ms) {
     // 1. Find Incomplete Weapon Book 1.5 (item_id 99700, 10-slot combine container) in general slots 23..32.
     std::int16_t book_slot = -1;
     const net::Item* book_item = nullptr;
-    for (const auto& [key, item] : inv.items()) {
-        if (key.first != net::kInvPossessions) continue;
-        if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
-        if (item.id == 99700 || iequals(item.name, "Incomplete Weapon Book 1.5")) {
-            book_slot = key.second;
-            book_item = &item;
+    std::int16_t empty_general_slot = -1;
+    for (std::int16_t gs = net::kSlotGeneral1; gs <= net::kSlotGeneral10; ++gs) {
+        const net::Item* it = inv.at(net::ItemSlot::possessions(gs));
+        if (!it) {
+            if (empty_general_slot < 0) empty_general_slot = gs;
+            continue;
+        }
+        if (it->id == 99700 || iequals(it->name, "Incomplete Weapon Book 1.5")) {
+            book_slot = gs;
+            book_item = it;
             break;
+        }
+    }
+    // If the book was looted inside another bag, pull it out to an empty top-level general slot first.
+    if (book_slot < 0 && empty_general_slot >= 0) {
+        for (const auto& [key, item] : inv.items()) {
+            if (key.first != net::kInvPossessions) continue;
+            if (key.second < net::kSlotGeneral1 || key.second > net::kSlotGeneral10) continue;
+            for (const auto& b : item.contents) {
+                if (b.item.id == 99700 || iequals(b.item.name, "Incomplete Weapon Book 1.5")) {
+                    const auto src = net::ItemSlot::possessions(key.second, static_cast<std::int16_t>(b.index));
+                    book_arrange_ = {};
+                    book_arrange_.phase = BookArrangeState::Phase::WaitingPickup;
+                    book_arrange_.source_slot = src;
+                    book_arrange_.target_slot = net::ItemSlot::possessions(empty_general_slot);
+                    book_arrange_.page_item_id = b.item.id;
+                    book_arrange_.page_item_name = b.item.name;
+                    book_arrange_.step_ms = now_ms;
+                    conn_->click_slot(src);
+                    return;
+                }
+            }
         }
     }
     if (book_slot < 0 || !book_item || book_item->bag_slots < 10) return;

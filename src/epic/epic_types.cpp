@@ -198,6 +198,17 @@ double CharacterEpicProfile::progress_percent() const {
         state == EpicProgressState::CompletedWithUpgrade) {
         return 100.0;
     }
+    int req_total = 0;
+    int req_owned = 0;
+    for (const auto& rec : required_items) {
+        if (rec.optional || rec.obsolete || rec.required_qty <= 0) continue;
+        req_total += rec.required_qty;
+        req_owned += std::min(rec.required_qty, std::max(0, rec.owned_qty));
+    }
+    if (req_total > 0) {
+        const double pct = (static_cast<double>(req_owned) / static_cast<double>(req_total)) * 100.0;
+        return std::clamp(pct, 0.0, 99.0);
+    }
     if (total_stages <= 0) return 0.0;
     const double pct = (static_cast<double>(completed_stages.size()) / static_cast<double>(total_stages)) * 100.0;
     return std::clamp(pct, 0.0, 100.0);
