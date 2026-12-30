@@ -730,6 +730,13 @@ void GameConnection::make_me_visible(bool appearance) {
 
 void GameConnection::stop_cast() {
     if (state_ != ConnectionState::InZone) return;
+    // Bards must stop songs locally via stop_current_spell_cast(0) so spells_.casting clears
+    // and gem recovery resets immediately for twisting (Cmd_stopcast is non-bard only).
+    if (const game::SpellData* s = spells_.casting.casting() ? spell_table_->get(spells_.casting.spell) : nullptr;
+        s && bard_song(*s)) {
+        stop_current_spell_cast(0);
+        return;
+    }
     // Cmd_stopcast @0x4e8970: non-bards ask the server and wait for its OP_ManaChange.
     if (!spells_.casting.casting() && spells_.pending == 0) return;
     send_zone(encode_stop_cast_request());
