@@ -130,6 +130,7 @@ private:
     // heal gem still fights.
     bool try_support_action(const CombatSnapshot& snapshot, ICombatActions& actions);
     bool try_pet_summon(const CombatSnapshot& snapshot, ICombatActions& actions);
+    bool try_pet_haste(const CombatSnapshot& snapshot, ICombatActions& actions);
     bool try_crowd_control(const CombatSnapshot& snapshot, std::uint32_t main_target_id, ICombatActions& actions);
 
     const SpawnSnapshot* find_nearest_xtarget_hater(const CombatSnapshot& snapshot, const Vec3& ref_pos) const;

@@ -838,6 +838,145 @@ bool CombatEngine::try_pet_summon(const CombatSnapshot& snapshot, ICombatActions
     return false;
 }
 
+bool CombatEngine::try_pet_haste(const CombatSnapshot& snapshot, ICombatActions& actions) {
+    if (!snapshot.has_pet || snapshot.pet_id == 0 ||
+        snapshot.me.dead || snapshot.stunned || snapshot.casting ||
+        snapshot.memorizing || snapshot.mana_pct < 15) {
+        return false;
+    }
+
+    // Verify pet spawn is alive and within casting range (100u).
+    const SpawnSnapshot* pet_spawn = nullptr;
+    for (const auto& sp : snapshot.spawns) {
+        if (sp.id == snapshot.pet_id) {
+            pet_spawn = &sp;
+            break;
+        }
+    }
+    if (!pet_spawn || pet_spawn->dead || pet_spawn->is_corpse) return false;
+    if (snapshot.me.position.distance_2d(pet_spawn->position) > 100.0f) return false;
+
+    const std::string& cls = !profile_.class_short.empty() ? profile_.class_short : snapshot.class_short;
+    const CombatSpellRule* rule = find_enabled_rule(profile_, "PetHaste");
+    std::string spec;
+    int preferred_gem = 7;
+    if (rule && !rule->spell_name.empty()) {
+        spec = rule->spell_name;
+        if (rule->preferred_gem > 0) preferred_gem = rule->preferred_gem;
+    } else if (cls == "MAG") {
+        spec = "Elemental Fury|Burnout VI|Burnout V|Ancient: Burnout Blaze|Burnout IV|Burnout III|Burnout II|Burnout";
+        preferred_gem = 3;
+    } else if (cls == "NEC") {
+        spec = "Glyph of Darkness|Rune of Death|Augmentation of Death|Augment Death|Intensify Death|Focus Death";
+        preferred_gem = 7;
+    } else if (cls == "BST") {
+        spec = "Ferocity of Irionu|Empathic Fury|Growl of the Panther|Growl of the Beast|Ferocity|Arag`s Celerity|Arag's Celerity|Growl of the Leopard|Sha's Ferocity|Omakin's Alacrity";
+        preferred_gem = 7;
+    } else if (cls == "ENC") {
+        spec = "Vallon's Quickening|Speed of Vallon|Hastening of Salik|Visions of Grandeur|Speed of the Brood|Wonderous Rapidity|Aanya's Quickening|Swift Like the Wind|Celerity|Alacrity|Quickness";
+        preferred_gem = 7;
+    } else if (cls == "SHM") {
+        spec = "Talisman of Celerity|Swift Like the Wind|Celerity|Alacrity|Quickness";
+        preferred_gem = 7;
+    } else if (cls == "SHD") {
+        spec = "Augmentation of Death|Augment Death|Strengthen Death";
+        preferred_gem = 7;
+    } else {
+        return false;
+    }
+
+    // Check if pet already has any active haste buff from this class's haste list (or common haste buffs).
+    for (const auto& b : snapshot.pet_buffs) {
+        if (spell_name_matches(b.spell_name, spec)) return false;
+        std::string low = b.spell_name;
+        for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (low.find("burnout") != std::string::npos ||
+            low.find("elemental fury") != std::string::npos ||
+            low.find("glyph of darkness") != std::string::npos ||
+            low.find("rune of death") != std::string::npos ||
+            low.find("augment") != std::string::npos ||
+            low.find("intensify death") != std::string::npos ||
+            low.find("focus death") != std::string::npos ||
+            low.find("strengthen death") != std::string::npos ||
+            low.find("ferocity") != std::string::npos ||
+            low.find("empathic fury") != std::string::npos ||
+            low.find("growl of") != std::string::npos ||
+            low.find("celerity") != std::string::npos ||
+            low.find("alacrity") != std::string::npos ||
+            low.find("quickness") != std::string::npos ||
+            low.find("quickening") != std::string::npos ||
+            low.find("hastening") != std::string::npos ||
+            low.find("speed of") != std::string::npos ||
+            low.find("swift like") != std::string::npos ||
+            low.find("wonderous rapidity") != std::string::npos ||
+            low.find("visions of grandeur") != std::string::npos) {
+            return false;
+        }
+    }
+
+    constexpr std::uint64_t kPetHasteCooldownMs = 10000;
+    std::uint64_t last_used = 0;
+    if (const auto it = last_rule_used_ms_.find("AutoPetHaste"); it != last_rule_used_ms_.end()) {
+        last_used = it->second;
+    }
+
+    const CastReadiness readiness = evaluate_cast_readiness(snapshot, spec, 15, last_used, kPetHasteCooldownMs);
+    if (readiness.castable) {
+        if (snapshot.sitting && !profile_.dry_run) {
+            actions.set_stand_state(true);
+        }
+        if (!snapshot.has_target || snapshot.target.id != snapshot.pet_id) {
+            if (!profile_.dry_run) {
+                actions.set_target(snapshot.pet_id);
+            }
+        }
+        bool ok = true;
+        if (!profile_.dry_run) {
+            ok = actions.cast_gem(readiness.gem_index);
+        }
+        if (ok) {
+            std::string cast_name = "Pet Haste";
+            if (readiness.gem_index >= 0 && static_cast<std::size_t>(readiness.gem_index) < snapshot.gems.size() &&
+                !snapshot.gems[static_cast<std::size_t>(readiness.gem_index)].spell_name.empty()) {
+                cast_name = snapshot.gems[static_cast<std::size_t>(readiness.gem_index)].spell_name;
+            }
+            last_rule_used_ms_["AutoPetHaste"] = snapshot.now_ms;
+            last_cast_ = "Pet haste: " + cast_name;
+            append_action(snapshot.now_ms, profile_.dry_run, "pet",
+                          "Hasting pet " + pet_spawn->name + " (" + cast_name + ")", &actions);
+            return true;
+        }
+        return false;
+    }
+
+    // Out of combat: if the best pet haste spell is not memorized yet, memorize it automatically.
+    if (snapshot.in_combat || !profile_.rememorize_missing || snapshot.usable_gems <= 0) return false;
+    constexpr std::uint64_t kMemoCooldownMs = 15000;
+    if (last_used != 0 && snapshot.now_ms >= last_used && (snapshot.now_ms - last_used) < kMemoCooldownMs) {
+        return false;
+    }
+    if (const KnownSpellInfo* known = resolve_known_spell(snapshot, spec)) {
+        const int gem_idx = std::clamp(preferred_gem - 1, 0, snapshot.usable_gems - 1);
+        movement_.force_stop("Memorizing pet haste", actions, profile_.dry_run, nullptr);
+        if (!snapshot.sitting && !profile_.dry_run) {
+            actions.set_stand_state(false);
+            return true; // sit first; next tick memorizes cleanly
+        }
+        bool ok = true;
+        if (!profile_.dry_run) {
+            ok = actions.memorize_gem(known->book_slot, gem_idx);
+        }
+        if (ok) {
+            last_rule_used_ms_["AutoPetHaste"] = snapshot.now_ms;
+            append_action(snapshot.now_ms, profile_.dry_run, "pet",
+                          "Memorizing pet haste " + known->spell_name + " into Gem " + std::to_string(gem_idx + 1),
+                          &actions);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CombatEngine::try_crowd_control(const CombatSnapshot& snapshot,
                                        std::uint32_t main_target_id,
                                        ICombatActions& actions) {
@@ -1230,6 +1369,12 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             return;
         }
 
+        // Keep pet hasted automatically for all pet classes (MAG, NEC, BST, ENC, SHM, SHD).
+        if (!snapshot.memorizing && pending_memo_checks_.empty() && try_pet_haste(snapshot, actions)) {
+            idle_reason_ = "Hasting pet";
+            return;
+        }
+
         // Evaluate out-of-combat / always rules (self buffs, out-of-combat heals, etc.)
         const bool is_bard = (profile_.class_short == "BRD" || snapshot.class_short == "BRD");
         if (is_bard && snapshot.casting && !profile_.dry_run &&
@@ -1388,6 +1533,11 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
 
     // Crowd control: mez unmezzed XTarget adds before nuking/debuffing the main target.
     if (try_crowd_control(snapshot, hostile->id, actions)) {
+        return;
+    }
+
+    // Re-haste pet mid-combat if its haste faded and the gem is memorized & ready.
+    if (try_pet_haste(snapshot, actions)) {
         return;
     }
 
