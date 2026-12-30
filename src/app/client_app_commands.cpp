@@ -3551,7 +3551,8 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
         nav_ && epic_walking_corpse_id_ == best_id && !nav_->has_goal() &&
         (now_ms - last_epic_corpse_nav_ms_) >= 300;
     const float direct_loot_dist = 12.0f;
-    if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= 15.0f)) {
+    const float arrived_loot_dist = std::min(24.0f, best_max_reach);
+    if (best_dist <= direct_loot_dist || (arrived_at_corpse && best_dist <= arrived_loot_dist)) {
         if (nav_ && nav_->has_goal()) nav_->stop("Reached corpse for epic loot");
         if ((now_ms - last_epic_loot_attempt_ms_) >= 1500) {
             epic_walking_corpse_id_ = 0;
@@ -3574,13 +3575,13 @@ void ClientApp::tick_epic_auto_loot(std::uint64_t now_ms) {
                 // Mesh returned a partial path stopping short of an off-mesh corpse (e.g. Warlord Statue):
                 // walk straight to the corpse from the mesh edge.
                 if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
-                    nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+                    nav_->go_to_point(cit->second.position, 6.0f, cit->second.name, /*straight=*/true);
                 }
             } else {
-                const std::string err = nav_->go_to_spawn(best_id, 2.0f);
+                const std::string err = nav_->go_to_spawn(best_id, 6.0f);
                 if (!err.empty() || nav_->is_partial()) {
                     if (auto cit = world.spawns.find(best_id); cit != world.spawns.end()) {
-                        nav_->go_to_point(cit->second.position, 2.0f, cit->second.name, /*straight=*/true);
+                        nav_->go_to_point(cit->second.position, 6.0f, cit->second.name, /*straight=*/true);
                     }
                 }
             }
