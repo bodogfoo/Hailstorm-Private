@@ -1515,9 +1515,11 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
                       "Auto-attack OFF (out of melee range)", &actions);
     }
 
-    // Pet attack control (once per engaged target).
+    // Pet attack control (once per engaged target): wait until the mob is pulled close to camp (<= 55u)
+    // so pets never run up the hill and intercept mobs before the puller brings them back to camp.
+    constexpr float kMaxPetSendDistance = 55.0f;
     if (profile_.allow_pet_attack && snapshot.has_pet && snapshot.pet_id != 0 &&
-        pet_attack_target_id_ != hostile->id) {
+        pet_attack_target_id_ != hostile->id && target_dist <= kMaxPetSendDistance) {
         if (!profile_.dry_run) {
             actions.pet_attack(hostile->id);
         }
@@ -1589,12 +1591,14 @@ void CombatEngine::tick(const CombatSnapshot& snapshot, ICombatActions& actions)
             append_action(snapshot.now_ms, profile_.dry_run, "ability", sel.summary, &actions);
         }
     } else if (sel.rule->action_kind == SpellActionKind::PetAttack) {
-        if (!profile_.dry_run) {
-            actions.pet_attack(sel.target_spawn_id);
+        if (target_dist <= kMaxPetSendDistance) {
+            if (!profile_.dry_run) {
+                actions.pet_attack(sel.target_spawn_id);
+            }
+            last_rule_used_ms_[sel.rule->name] = snapshot.now_ms;
+            pet_attack_target_id_ = sel.target_spawn_id;
+            append_action(snapshot.now_ms, profile_.dry_run, "pet", sel.summary, &actions);
         }
-        last_rule_used_ms_[sel.rule->name] = snapshot.now_ms;
-        pet_attack_target_id_ = sel.target_spawn_id;
-        append_action(snapshot.now_ms, profile_.dry_run, "pet", sel.summary, &actions);
     } else if (sel.rule->action_kind == SpellActionKind::MeleeAttack) {
         if (!auto_attack_commanded_) {
             if (!profile_.dry_run) {
