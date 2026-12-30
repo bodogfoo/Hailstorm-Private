@@ -66,18 +66,20 @@ combat::SpawnSnapshot convert_spawn(const game::Spawn& sp) {
     out.hp_known = sp.hp_known;
     out.is_npc = sp.is_npc;
     out.is_corpse = sp.is_corpse;
-    out.is_pet = sp.summoned || sp.temp_pet || sp.pet_owner_id != 0;
+    out.is_pet = sp.summoned || sp.temp_pet || sp.pet_owner_id != 0 || sp.rider_id != 0;
     out.is_mercenary = sp.mercenary;
     out.targetable = sp.targetable;
-    // Never treat utility/service NPCs (Teleporters, Pocket Porters, Merchants, Bankers, Guildmasters)
-    // as hostile combat targets so melees never get stuck targeting a summoned Teleporter or vendor.
+    // Never treat player mounts or utility/service NPCs (Teleporters, Pocket Porters, Merchants, Bankers,
+    // Guildmasters) as hostile combat/pull targets.
     if (sp.is_npc && !sp.is_corpse) {
-        if (sp.class_id >= 20 && sp.class_id <= 70) {
+        if (sp.rider_id != 0 || (sp.class_id >= 20 && sp.class_id <= 70)) {
             out.targetable = false;
         } else {
             std::string low = out.name;
             for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (low.find("teleporter") != std::string::npos ||
+            if (low.find("'s mount") != std::string::npos ||
+                low.find("`s mount") != std::string::npos ||
+                low.find("teleporter") != std::string::npos ||
                 low.find("pocket porter") != std::string::npos ||
                 low.find("merchant") != std::string::npos ||
                 low.find("banker") != std::string::npos ||
@@ -85,6 +87,7 @@ combat::SpawnSnapshot convert_spawn(const game::Spawn& sp) {
                 low.find("lorekeeper") != std::string::npos ||
                 low.find("epic vendor") != std::string::npos) {
                 out.targetable = false;
+                out.is_pet = out.is_pet || (low.find("mount") != std::string::npos);
             }
         }
     }
